@@ -1,0 +1,232 @@
+<%+header%>
+<h2>服务节点管理</h2>
+<p id="svinfo">正在读取…</p>
+<style>
+#svedit{border:1px solid #8293ab66;padding:18px;border-radius:10px;margin:16px 0}
+#svedit h3{margin:0 0 12px}
+#svtabs,#svrules .choices,#svoptions,#svactions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#svedit button,#svmatrix button{font:inherit;cursor:pointer;border-radius:6px;padding:6px 14px;background:transparent;color:inherit;border:1px solid #8293ab77}
+#svmatrix button{display:block;margin-top:6px;font-size:13px;padding:4px 9px;color:#2481cd}
+#svedit button[aria-pressed=true],#svedit #svsave{background:#1265bb;color:white;border-color:transparent}
+#svedit button:disabled{opacity:.6;cursor:default}
+#svrules .choices{align-items:stretch}
+#svrules .choices label{padding:10px;border-radius:7px;border:1px solid #8293ab66;flex:1;min-width:135px;margin:0;cursor:pointer}
+#svrules label:has(:checked){background:#1681e80d;border-color:#2984cc}
+#svrules small{display:block;margin:4px 0 0 22px}
+#svrules .mode{padding:9px 12px;margin-top:10px;background:#1681e810;border-left:3px solid #2984cc}
+#svrules .warn{background:#ed9b121a;border-left-color:#d67910;font-weight:600}
+#svrules .reserve label:has(:checked){background:#ed9b120f;border-color:#d67910}
+#svrules textarea{width:100%;box-sizing:border-box;resize:vertical;margin:6px 0;font:14px/1.45 monospace}
+#svrules p{margin:14px 0 4px}
+#svoptions{margin:12px 0 16px}
+#svoptions input{width:6em}
+#svmatrix{border-collapse:collapse;width:100%;font-size:14px}
+#svmatrix td,#svmatrix th{text-align:left;padding:10px;border-bottom:1px solid #8293ab44}
+#svmatrix td:not(:first-child),#svmatrix th:not(:first-child){min-width:9.5em}
+#svmatrix td:first-child,#svmatrix th:first-child{position:sticky;left:0;background:Canvas;color:CanvasText}
+</style>
+<div id="svedit">
+<h3>全局域网规则</h3>
+<div id="svtabs"></div>
+<div style="margin-top:12px"><input type="text" id="svname" maxlength="32" aria-label="新规则名称" placeholder="输入自定义规则名称"> <button type="button" id="svnew" disabled>＋ 新增规则</button> <small>自定义规则使用通用 HTTPS 健康检测。</small></div><div id="svrules"></div>
+<small>每行一个域名。*.x.com 匹配子域名，根域 x.com 需单列。仅适用于 PassWall 已接管并能识别域名的 HTTPS 连接。</small>
+<div id="svoptions"><label>会话空闲时间（分钟） <input type="number" id="svmin" min="1" max="1440" required></label><label>正常检测间隔（秒） <input type="number" id="svsec" min="120" max="3600" required></label></div>
+<div id="svactions"><button type="button" id="svsave" disabled>保存全部规则</button><span id="svmsg" role="status"></span></div>
+</div>
+<h3>当前运行状态</h3>
+<p>新会话按所选可用节点的 PassWall 权重分配。主备同时勾选时，主节点全部不可用才用备用，主节点恢复后新连接回主。无可用节点时暂停新连接。既有连接保持不变。</p>
+<p>首次失败后 30 秒复检，连续失败 2 次或明确提示地区限制时剔除。剔除后每 5 分钟检测，连续成功 3 次后恢复。</p>
+<p>仅检测公开接口，无法验证登录后的账号地区资格或对话能否成功。DNS 只作诊断，HTTPS 用于自定义规则的可用性判断。</p>
+<div style="overflow:auto"><table class="table" id="svmatrix"></table></div>
+<p>每格列出检测状态、现有连接数 / 累计连接数、已结束连接的双向流量和下次预计检测时间。</p>
+<button type="button" class="cbi-button cbi-button-action" id="svtest">提前检测在线节点</button> <small>复检和恢复仍按原定时间执行。</small>
+<span id="svprobe" role="status"></span>
+<h3>近期变化（路由器时间）</h3>
+<pre id="svlog"></pre>
+<script>
+(function(){
+const $=id=>document.getElementById('sv'+id),base='<%=url("admin","services","svcpool")%>/',add=(p,t,x)=>{const a=document.createElement(t);p.appendChild(a);a.textContent=x||'';return a};
+let config,layout,original,busy=false,stale=true,version=0;
+const panels=new Map(),list=v=>Array.isArray(v)?v:[];
+const paused=(c,s,n)=>n.Backup?!list(c.BackupRoutes?.[s]).includes(n.Route):
+ c.SelectedRoutes?.[s]!=null?!list(c.SelectedRoutes[s]).includes(n.Route):
+ list(c.Exclude?.[s]).includes(n.Name)||list(c.PausedRoutes?.[s]).includes(n.Route);
+function select(s,jump){
+ for(const [key,p] of panels){p.tab.setAttribute('aria-pressed',String(key===s));p.el.hidden=key!==s}
+ if(jump){$('edit').scrollIntoView({block:'start'});panels.get(s).t.focus({preventScroll:true})}
+}
+const builtins=['Gemini','GitHub','ChatGPT','Claude','Antigravity','X'];
+function valid(s,old){
+ const reserved=[...builtins,'DNS','HTTPS','constructor','prototype','__proto__',...[...panels.keys()].filter(k=>k!==old)];
+ if(!/^[一-鿿A-Za-z0-9][一-鿿A-Za-z0-9 _.-]{0,31}$/.test(s)||reserved.some(k=>k.toLowerCase()===s.toLowerCase())){
+  $('msg').textContent='名称重复或无效。用中英文或数字开头，可含空格、下划线、点和短横线，最多 32 个字符。';return false
+ }
+ return true
+}
+function createPanel(s,domains,nodes){
+  const tab=add($('tabs'),'button',s),el=add($('rules'),'div');
+  tab.type='button';tab.onclick=()=>select(s);
+  add(el,'p','主节点');
+  const choices=add(el,'div');choices.className='choices';
+  add(el,'p','备用节点 · 勾选后会定期轻量探测，消耗少量额度');
+  const reserve=add(el,'div');reserve.className='choices reserve';
+  if(!nodes.some(n=>n.Backup))add(reserve,'span','暂无备用节点');
+  const mode=add(el,'div');mode.setAttribute('role','status');
+  const boxes=nodes.map(n=>{
+   const l=add(n.Backup?reserve:choices,'label'),b=add(l,'input');b.type='checkbox';
+   b.checked=domains.length?!paused(config,s,n):!n.Backup;
+   add(l,'strong',' '+n.Name+' · 权重 '+n.Weight);
+   const h=add(l,'small');
+   if(n.SharedWith)add(l,'small','与 '+n.SharedWith+' 共用服务器和端口，可能同时失效');
+   const box={b,n,h};b.onchange=updateMode;
+   return box
+  });
+  function updateMode(){
+   const main=boxes.some(x=>x.b.checked&&!x.n.Backup),backup=boxes.some(x=>x.b.checked&&x.n.Backup);
+   mode.className=main?'mode':'mode warn';
+   mode.textContent=main?(backup?'主备模式 · 所选主节点全部不可用时才转备用，恢复后新连接回主。':'仅主节点 · 所选主节点全部不可用时暂停新连接。'):
+    backup?'仅备用节点 · 新会话直接按备用权重分配，持续消耗备用额度。':'请至少勾选一个主节点或备用节点。';
+   for(const x of boxes)if(x.n.Backup){
+    x.h.textContent=x.b.checked?(x.health||'保存生效后探测'):'未选用 · 不探测';
+    x.h.style.color=x.b.checked&&x.health?x.color:'inherit'
+   }
+  }
+  updateMode();
+  add(el,'p',s+' · 匹配域名');const t=add(el,'textarea');t.rows=5;t.setAttribute('aria-label',s+' 匹配域名');t.value=domains.join('\n');
+  const panel={tab,el,boxes,t,updateMode,prior:domains.length?s:null};panels.set(s,panel);
+  if(!builtins.includes(s)){
+   const tools=add(el,'p'),name=add(tools,'input');name.value=s;name.maxLength=32;name.setAttribute('aria-label','修改规则名称');
+   const rename=add(tools,'button','重命名'),remove=add(tools,'button','删除规则');
+   rename.type=remove.type='button';
+   rename.onclick=()=>{
+    const next=name.value.trim();if(busy||next===s||!valid(next,s))return;
+    panels.delete(s);const previous=s;s=next;panels.set(s,panel);tab.textContent=s;
+    for(const item of el.querySelectorAll('p'))if(!item.children.length&&item.textContent===previous+' · 匹配域名')item.textContent=s+' · 匹配域名';
+    t.setAttribute('aria-label',s+' 匹配域名');$('edit').oninput();refresh()
+   };
+   remove.onclick=()=>{
+    if(busy||!confirm('删除「'+s+'」？保存全部规则后生效。'))return;
+    panels.delete(s);tab.remove();el.remove();select(panels.keys().next().value);$('edit').oninput();refresh()
+   }
+  }
+ }
+function init(saved,nodes){
+ config=JSON.parse(saved);original=saved;
+ $('min').value=config.Minutes;$('sec').value=config.Interval??180;
+ for(const [s,domains] of Object.entries(config.Domains))createPanel(s,domains,nodes);
+ $('new').onclick=()=>{
+  const s=$('name').value.trim();
+  if(panels.size>=50){$('msg').textContent='最多支持 50 项服务';return}
+  if(!valid(s))return;
+  createPanel(s,[],nodes);$('name').value='';select(s,true);$('edit').oninput();refresh()
+ };
+ select(panels.has('X')?'X':panels.keys().next().value);
+ $('edit').oninput=()=>{$('msg').textContent=stale?'配置变化，请刷新后再编辑':'尚未保存'};
+}
+function lock(){ $('save').disabled=busy||stale||!config;
+ $('new').disabled=$('save').disabled;
+ for(const el of $('edit').querySelectorAll('input,textarea'))el.disabled=busy
+}
+const clock=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
+function renderCell(td,c,off){
+ if(!c){td.textContent=off?'未选用':'待检测';return}
+ const phase=c.Phase||(c.Up?(c.Fail?'retry':'online'):c.Fail>=2?'offline':'warmup');
+ const label={
+  warmup:'待确认',online:'探测通过',retry:'等待复检',offline:'已剔除',region:'地区限制 · 已剔除',
+  recovering:'恢复检测 '+(c?.OK||0)+'/3'
+ }[phase]||'待检测';
+ const heading=add(td,'strong',off?'未选用':label);
+ heading.style.color=off?'gray':phase==='online'?'#21814b':'#ad4b19';
+ if(c.Phase&&c.Result&&c.Result!==label&&!/^\d{3}(\+\d{3})*$/.test(c.Result))add(td,'div',c.Result);
+ add(td,'div',(c.Active||0)+' / '+(c.Count||0)+' · '+((c.Bytes||0)/1048576).toFixed(1)+' MiB');
+ const time=add(td,'small',c.Next>0?'下次 '+clock(c.Next):c.At>0?'上次 '+clock(c.At):'');
+ if(c.At>0)time.title='上次检测 '+clock(c.At);
+}
+async function refresh(expected){
+ if(busy&&!expected)return;
+ const ticket=++version;
+ try{
+ const {mode,data:d,saved}=await (await fetch(base+'state',{cache:'no-store'})).json();
+ if(ticket!==version)return;
+const expired=!d?.Last||Date.now()/1000-d.Last>18;
+const active=!expired&&mode.trim()==='active';
+$('info').textContent=(expired?'状态过期':active?'全局域网运行中':'原路由运行中')+' · 保持中的会话 '+(d?.Pins||0)+' · 转发失败\u00a0'+(d?.Blocked||0)+(d?.Error?' · '+d.Error:'');
+$('log').textContent=list(d?.Log).join('\n');
+
+ if(expired||!d.Nodes?.length||!d.Config?.Domains||!d.Nodes.every(n=>n.Route))throw Error();
+ const signature=d.Nodes.map(n=>n.Name+'='+n.Route+'='+n.Weight).join(',');
+ if(!config){init(saved,d.Nodes);layout=signature}
+ stale=layout!==signature||saved!==(expected||original);
+ if(stale){$('msg').textContent='规则或节点已变化，请复制未保存的修改后刷新页面';return}
+ if(expected){original=saved;config=JSON.parse(saved);for(const [s,p] of panels)p.prior=s;$('msg').textContent='已保存并回读配置，运行状态以表格为准'}
+ const table=$('matrix');table.textContent='';
+ const row=add(table,'tr');add(row,'th','服务');
+ for(const n of d.Nodes)add(row,'th',(n.Backup?'备用 ':'')+n.Name+' · 权重 '+n.Weight);
+ for(const s of [...panels.keys(),'DNS','HTTPS']){
+  const r=add(table,'tr'),td=add(r,'td',s),panel=panels.get(s);
+  if(panel){const b=add(td,'button','编辑规则');b.type='button';b.onclick=()=>select(s,true)}
+  d.Nodes.forEach((n,i)=>{
+   const c=d.Checks?.[s+'/'+n.Name],cell=add(r,'td');
+   const off=panel?paused(d.Config,s,n):false;
+   if(n.Backup&&(off||!panel&&!c?.At)){
+    add(cell,'strong',panel?'未选用 · 不探测':'未探测').style.color='gray';
+    if(c?.Active||c?.Count||c?.Bytes){
+     add(cell,'div','既有连接 '+(c.Active||0)+' / 累计 '+(c.Count||0));
+     add(cell,'small','累计流量 '+((c.Bytes||0)/1048576).toFixed(1)+' MiB')
+    }
+   }else renderCell(cell,c,off);
+   if(panel){
+    const x=panel.boxes[i];
+    x.health=n.Backup&&off?'':c?.Up?(c.Phase==='retry'?'等待复检':'探测通过'):c?.Phase==='recovering'?'恢复检测 '+(c.OK||0)+'/3':c?'当前不可用':'待检测';
+    x.color=c?.Up?'#21814b':'#ad4b19';
+    if(!n.Backup){x.h.textContent=x.health;x.h.style.color=x.color}
+   }
+  });
+  if(panel)panel.updateMode()
+ }
+ }catch(e){stale=true;$('info').textContent='状态过期或读取失败，暂时无法保存';if(expected)$('msg').textContent='回读失败，请刷新核对'}
+ finally{lock()}
+}
+async function send(op){
+ const save=op==='save',msg=$(save?'msg':'probe'),b=new URLSearchParams({token:'<%=token%>',op});
+ if(save){
+  if(stale||busy||!$('min').reportValidity()||!$('sec').reportValidity())return;
+  const c=JSON.parse(original);c.Minutes=+$('min').value;c.Interval=+$('sec').value;
+  const direct=[],missing=[];c.BackupRoutes=Object.create(null);c.SelectedRoutes=Object.create(null);c.Domains=Object.create(null);
+  for(const k of ['Exclude','PausedRoutes']){c[k]=Object.assign({},c[k]);for(const s of Object.keys(c[k]))if(!panels.has(s))delete c[k][s]}
+  for(const [s,p] of panels){
+   const domains=p.t.value.split(/\s+/).filter(Boolean),chosen=p.boxes.filter(x=>x.b.checked&&!x.n.Backup).map(x=>x.n.Route);
+   const backup=p.boxes.filter(x=>x.b.checked&&x.n.Backup).map(x=>x.n.Route);
+   const prior=p.prior&&config.SelectedRoutes?.[p.prior];
+   if(p.prior){
+    const lost=(ids,role)=>list(ids).filter(id=>!p.boxes.some(x=>!!x.n.Backup===role&&x.n.Route===id)).length;
+    const mainLost=lost(prior,false),backupLost=lost(config.BackupRoutes?.[p.prior],true);
+    if(mainLost||backupLost)missing.push({s,mainLost,backupLost})
+   }
+   if(!chosen.length&&backup.length&&!(Array.isArray(prior)&&prior.length===0&&list(config.BackupRoutes?.[p.prior]).length))direct.push(s);
+   c.BackupRoutes[s]=backup;
+   if((!chosen.length&&!backup.length)||!domains.length){select(s,true);msg.textContent=s+' 至少需要一个节点和一个域名';return}
+   c.Domains[s]=domains;c.SelectedRoutes[s]=chosen;
+  }
+  const warnings=[];
+  if(missing.length)warnings.push('以下规则原先勾选的节点当前缺失。继续保存将移除这些选择，节点恢复后也不会自动勾选。\\n'+
+   missing.map(x=>x.s+' · 缺失主节点 '+x.mainLost+' 个，备用节点 '+x.backupLost+' 个').join('\\n'));
+  if(direct.length)warnings.push('以下规则将仅使用备用节点，所有新会话都将消耗备用额度。\\n'+direct.join('、'));
+  if(warnings.length&&!confirm(warnings.join('\\n\\n')+'\\n\\n确认保存吗？')){
+   select(direct[0]||missing[0].s,true);msg.textContent='已取消，规则尚未保存';return
+  }
+  b.set('schema','2');b.set('config',JSON.stringify(c));b.set('base',original);b.set('layout',layout);
+  busy=true;version++;lock()
+ }
+ msg.textContent='正在提交…';
+ try{
+  const r=await fetch(base+'submit',{method:'POST',body:b});
+  msg.textContent=(await r.text()).slice(0,100)||'操作失败';
+  if(save&&r.ok&&msg.textContent.startsWith('已保存'))await refresh(b.get('config'))
+ }catch(e){msg.textContent='提交结果未知，请刷新核对'}
+ finally{if(save){busy=false;lock()}}
+}
+$('save').onclick=()=>send('save');$('test').onclick=()=>send('check');refresh();setInterval(()=>refresh(),5000)
+})();
+</script>
+<%+footer%>

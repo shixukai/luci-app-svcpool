@@ -1,0 +1,14 @@
+{
+  "Minutes": 30,
+  "Interval": 180,
+  "Domains": {
+    "Gemini": ["gemini.google.com"],
+    "Antigravity": ["daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com"],
+    "ChatGPT": ["chatgpt.com", "auth.openai.com", "api.openai.com"],
+    "Claude": ["claude.ai", "api.anthropic.com"],
+    "GitHub": ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"],
+    "X": ["x.com", "*.x.com", "twitter.com", "*.twitter.com", "twimg.com", "*.twimg.com", "t.co", "*.t.co"]
+  },
+  "Exclude": {},
+  "PausedRoutes": {}
+}

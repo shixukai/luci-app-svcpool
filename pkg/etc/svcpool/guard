@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+cd /tmp/svcpool
+clean(){
+ for p in 'passwall PSW_NAT' 'pw_login6 pre'; do
+ nft -a list chain inet $p 2>/dev/null | awk '/comment "svcpool"/{print $NF}' | while read h;do nft delete rule inet $p handle "$h" || true;done
+ done
+}
+apply(){
+ {
+ if ! nft list table inet svc_guard >/dev/null 2>&1;then echo 'table inet svc_guard { chain input { type filter hook input priority -9; policy accept; tcp dport 17645 ct status dnat iifname "br-lan" accept; tcp dport 17645 drop; }; }';fi
+ if ! nft list chain inet passwall PSW_NAT|grep -q 'comment "svcpool"';then
+ for set in psw_black psw_black_static psw_gfw;do
+ h=$(nft -a list chain inet passwall PSW_NAT|awk -v key="@$set " 'index($0,key)&&/redirect to :1041 /{print $NF;exit}')
+ [ -n "$h" ] || return 1
+ echo "insert rule inet passwall PSW_NAT position $h iifname \"br-lan\" tcp dport 443 ip daddr @$set counter redirect to :17645 comment \"svcpool\""
+ done;fi
+ if ! nft list chain inet pw_login6 pre|grep -q 'comment "svcpool"';then
+ nft list chain inet pw_login6 pre|grep -q 'redirect to :16461' || return 1
+ echo 'insert rule inet pw_login6 pre iifname "br-lan" ip6 daddr @targets tcp dport 443 counter redirect to :17645 comment "svcpool"'
+ fi
+ } >batch
+ if [ -s batch ];then nft -f batch || return 1;fi
+}
+case "$1" in
+ clean) clean; nft delete table inet svc_guard 2>/dev/null || true;;
+ apply) apply;;
+ watch)
+ trap 'clean;exit 0' TERM INT
+ while :;do
+ if [ -f ready ] && [ $(($(date +%s)-$(cat ready || echo 0))) -lt 15 ] && pidof pool >/dev/null && [ -f /etc/svcpool/live ];then
+ if apply;then echo active >mode;else clean;echo bypass >mode;fi
+ else clean;echo bypass >mode;fi
+ sleep 4
+ done;;
+esac
