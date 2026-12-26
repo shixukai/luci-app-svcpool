@@ -29,7 +29,7 @@
 | OpenWrt | Linux、procd、nftables、ip、LuCI Lua 兼容层及 nixio、luci.jsonc，局域网接口为 `br-lan` |
 | HAProxy | `/tmp/etc/passwall/haproxy/config.cfg` 中名为 `1181` 的段，使用 `M数字-端点` 和带 `backup` 标志的 `B数字-端点`。每条线路对应本机 2xxx 端口的 SOCKS5 服务。格式示例见 [测试样例](testdata/haproxy.cfg) |
 | IPv4 | `inet passwall PSW_NAT` 中有 `psw_black`、`psw_black_static`、`psw_gfw` 集合对应的 1041 重定向，默认 SOCKS5 出口为 `127.0.0.1:12461` |
-| IPv6 | 需要外部组件生成 `/etc/pw-login6/config.json`，其 `route.rules` 中至少有一个有效的 `override_address`，并提供 `inet pw_login6 pre` 中到 16461 的转发规则 |
+| IPv6 | 需要外部组件生成 `/etc/pw-login6/config.json`，其 `route.rules` 中至少有一个有效的 `override_address`，并在 `inet pw_login6` 表中提供 IPv6 地址集合 `targets` 和 `pre` 链中到 16461 的转发规则 |
 | 本插件 | 本地 TCP 17645 端口可用。为此端口保留防火墙访问限制，避免向外网开放 |
 
 缺少 HAProxy 节点或 IPv6 配套配置时，进程启动检查会失败。若本机布局不同，请先对照 [节点解析](backup.go)、[转发逻辑](main.go) 和 [防火墙脚本](pkg/etc/svcpool/guard) 适配。
