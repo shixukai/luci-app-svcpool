@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -68,11 +67,9 @@ func observe(s, n string, r observation, now int64) {
 	c.Next = now + intervalFor(c, state.Config.Interval)
 	if c.Up != wasUp {
 		c.Score = 0
-		for key, p := range pins {
-			if p.Name == n && strings.HasPrefix(key, s+"/") {
-				delete(pins, key)
-			}
-		}
+	}
+	if !c.Up && (wasUp || c.Phase == "region" || c.Phase == "offline") {
+		dropRoute(s, n)
 	}
 	if c.Phase != prev {
 		phase := map[string]string{"online": "探测通过", "retry": "等待复检", "offline": "已剔除", "region": "地区限制，已剔除", "recovering": "恢复检测", "warmup": "首次通过，待确认"}[c.Phase]
@@ -111,6 +108,9 @@ type task struct {
 func due(now int64, force bool, busy map[string]task) []task {
 	var work []task
 	for _, n := range state.Nodes {
+		if !baseReady(n) {
+			continue
+		}
 		count := 0
 		for _, w := range busy {
 			if w.node.Name == n.Name {
@@ -178,7 +178,7 @@ func check() {
 
 // Keep the retry deadline when a tunnel failure arrived during this same probe.
 func finish(w task, r observation, now int64) {
-	if epoch != w.generation || !probeEnabled(state.Config, w.service, w.node) {
+	if epoch != w.generation || !baseReady(w.node) || !probeEnabled(state.Config, w.service, w.node) {
 		return
 	}
 	c := state.Checks[w.service+"/"+w.node.Name]

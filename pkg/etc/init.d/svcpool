@@ -4,7 +4,7 @@ USE_PROCD=1
 start_service(){
  mkdir -p /tmp/svcpool
  chmod 700 /tmp/svcpool
- rm -f /tmp/svcpool/ready
+ rm -f /tmp/svcpool/ready /tmp/svcpool/stopping
  for name in pool watch; do
  procd_open_instance "$name"
  if [ "$name" = pool ];then procd_set_param command /etc/svcpool/pool
@@ -15,5 +15,10 @@ start_service(){
  done
 }
 stop_service(){
+ mkdir -p /tmp/svcpool
+ touch /tmp/svcpool/stopping
+}
+service_stopped(){
  /etc/svcpool/guard clean
+ /etc/svcpool/pool --release-default
 }

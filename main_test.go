@@ -260,39 +260,47 @@ func testXRelay(t *testing.T, mode string) {
 			record("X", main.Name, mode != "standby", "test")
 			record("X", backup.Name, true, "test")
 		}
-		got := make(chan bool, 1)
-		go func() {
-			c, _ := proxy.Accept()
-			defer c.Close()
-			b := make([]byte, 256)
-			io.ReadFull(c, b[:3])
-			c.Write([]byte{5, 0})
-			io.ReadFull(c, b[:5])
-			n := int(b[4])
-			io.ReadFull(c, b[:n+2])
-			host := string(b[:n])
-			c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
-			sni, _ := sniff(c)
-			got <- sni == "pbs.twimg.com" && host == sni
-		}()
-		done := make(chan bool, 1)
-		go func() { c, _ := l.Accept(); handle(c.(*net.TCPConn), network == "tcp6"); done <- true }()
-		c, e := net.DialTimeout(network, net.JoinHostPort(ip, "443"), time.Second)
-		if e != nil {
-			t.Fatal(e)
-		}
-		c.SetDeadline(time.Now().Add(2 * time.Second))
-		tls.Client(c, &tls.Config{ServerName: "pbs.twimg.com"}).Handshake()
-		c.Close()
-		select {
-		case ok := <-got:
-			if !ok {
-				t.Fatal("SNI relay")
+		state.Config.Related = map[string][]string{"X": {"shared.example.org"}}
+		state.Config.Triggers = map[string][]string{"X": {"pbs.twimg.com"}}
+		start := state.LinkHits
+		for _, want := range []string{"pbs.twimg.com", "shared.example.org"} {
+			got := make(chan bool, 1)
+			go func() {
+				c, _ := proxy.Accept()
+				defer c.Close()
+				b := make([]byte, 256)
+				io.ReadFull(c, b[:3])
+				c.Write([]byte{5, 0})
+				io.ReadFull(c, b[:5])
+				n := int(b[4])
+				io.ReadFull(c, b[:n+2])
+				host := string(b[:n])
+				c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+				sni, _ := sniff(c)
+				got <- sni == want && host == sni
+			}()
+			done := make(chan bool, 1)
+			go func() { c, _ := l.Accept(); handle(c.(*net.TCPConn), network == "tcp6"); done <- true }()
+			c, e := net.DialTimeout(network, net.JoinHostPort(ip, "443"), time.Second)
+			if e != nil {
+				t.Fatal(e)
 			}
-		case <-time.After(3 * time.Second):
-			t.Fatal("relay did not reach SOCKS")
+			c.SetDeadline(time.Now().Add(2 * time.Second))
+			tls.Client(c, &tls.Config{ServerName: want}).Handshake()
+			c.Close()
+			select {
+			case ok := <-got:
+				if !ok {
+					t.Fatal("SNI relay")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("relay did not reach SOCKS")
+			}
+			<-done
 		}
-		<-done
+		if state.LinkHits != start+1 {
+			t.Fatal("expected helper on the same route")
+		}
 		l.Close()
 		proxy.Close()
 	}

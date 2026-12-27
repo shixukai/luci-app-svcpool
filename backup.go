@@ -15,6 +15,14 @@ var localSOCKS = regexp.MustCompile("^127[.]0[.]0[.]1:(2[0-9]{3})$")
 
 // Keep the original primary identity across upgrades. A backup can point at the
 // very same endpoint through a different subscription, so it has its own ID.
+func routeKey(endpoint string, backup bool) string {
+	id := strings.ToLower(endpoint)
+	if backup {
+		id = "backup\x00" + id
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+}
+
 func nodes(path string) []Node {
 	b, _ := os.ReadFile(path)
 	var list []Node
@@ -49,9 +57,8 @@ func nodes(path string) []Node {
 		id := n.Route
 		if n.Backup {
 			list[i].SharedWith = primary[id]
-			id = "backup\x00" + id
 		}
-		list[i].Route = fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+		list[i].Route = routeKey(id, n.Backup)
 	}
 	return list
 }
@@ -61,7 +68,7 @@ func nodes(path string) []Node {
 // authorize a paid route. An explicitly empty primary list is backup-only.
 func useBackup(service string) bool {
 	c := state.Config
-	if len(c.BackupRoutes[service]) == 0 || state.Error != "" {
+	if len(c.BackupRoutes[service]) == 0 || state.Error != "" || (state.HealthSource != "" && !freshHA()) {
 		return false
 	}
 	ids := c.SelectedRoutes[service]
@@ -75,6 +82,20 @@ func useBackup(service string) bool {
 				continue
 			}
 			found = true
+			// Only a confirmed outage may trigger a paid failover, never an
+			// administrative pause, incomplete snapshot or an initial failure.
+			if state.HealthSource == "live" {
+				switch state.HAStatus[n.Name] {
+				case "DOWN":
+					if state.downSamples[n.Name] < 2 {
+						return false
+					}
+					continue
+				case "UP":
+				default:
+					return false
+				}
+			}
 			h := state.Checks[service+"/"+n.Name]
 			if h == nil || h.Up || (h.Phase != "region" && h.Phase != "offline" && h.Phase != "recovering") {
 				return false

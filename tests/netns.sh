@@ -1,5 +1,5 @@
 #!/bin/sh
-# The caller builds the test binary. Only nft and ip setup require root.
+# Network changes stay inside a fresh namespace. The default guard tests need CAP_NET_ADMIN there.
 set -eu
 if [ "$(id -u)" -eq 0 ]; then
     echo "Run as a regular user with sudo access." >&2
@@ -39,5 +39,8 @@ test "$(nft list ruleset | grep -c 'comment "svcpool"')" = 4
 nft insert rule inet svc_guard input iifname lo accept
 runuser -u "$1" -- env NS=yes "$2/check" -test.v -test.timeout 30s -test.run 'Test(Original|Relay|XRelay)$'
 sh "$2/guard" clean
+nft delete table inet passwall
+nft delete table inet pw_login6
+env ORIGINAL_NETNS="$3" NS_GUARD=isolated setpriv --no-new-privs --reuid="$(id -u "$1")" --regid="$(id -g "$1")" --clear-groups --inh-caps=+net_admin --ambient-caps=+net_admin --bounding-set=-all,+net_admin "$2/check" -test.v -test.timeout 30s -test.run '^TestDefaultNetwork$'
 test "$(nft list ruleset | grep -c svcpool)" = 0
 ISOLATED

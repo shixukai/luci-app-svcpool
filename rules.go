@@ -27,6 +27,14 @@ func serviceFor(host string, c Config) string {
 	return ""
 }
 func validRules(c Config) bool {
+	if !validLinks(c) {
+		return false
+	}
+	for s, group := range c.Affinity {
+		if c.Domains[s] == nil || strings.TrimSpace(group) != group || !nameRE.MatchString(group) {
+			return false
+		}
+	}
 	if len(c.Domains) > 50 || (c.BackupRoutes != nil && (c.SelectedRoutes == nil || len(c.BackupRoutes) != len(c.Domains))) {
 		return false
 	}
@@ -123,10 +131,8 @@ func syncCustom() {
 			}
 			if c.Up != h.Up {
 				c.Score = 0
-				for key, p := range pins {
-					if strings.HasPrefix(key, s+"/") && p.Name == n.Name {
-						delete(pins, key)
-					}
+				if !h.Up {
+					dropRoute(s, n.Name)
 				}
 			}
 			c.Up, c.OK, c.Fail, c.Result, c.Phase, c.Next, c.At = h.Up, h.OK, h.Fail, h.Result, h.Phase, h.Next, h.At

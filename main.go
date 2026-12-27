@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
@@ -27,9 +28,13 @@ const cfg = "/etc/svcpool/config.json"
 const ha = "/tmp/etc/passwall/haproxy/config.cfg"
 
 type Config struct {
-	Minutes, Interval int
-	Domains           map[string][]string
-	Exclude           map[string][]string
+	Related, Triggers, DirectLinks map[string][]string
+	LinkSeconds                    int
+	ProtectDefault                 bool
+	Affinity                       map[string]string
+	Minutes, Interval              int
+	Domains                        map[string][]string
+	Exclude                        map[string][]string
 	// Stable service exclusions survive HAProxy slot renumbering.
 	SelectedRoutes map[string][]string
 	BackupRoutes   map[string][]string
@@ -68,13 +73,27 @@ type Pin struct {
 	Until int64
 }
 type State struct {
-	Nodes               []Node
-	Checks              map[string]*Cell
-	Log                 []string
-	Config              Config
-	Last, Blocked, Pass int64
-	Error               string
-	Pins                int
+	LinkHits, LinkConflicts, LinkMisses int64
+	visits                              map[string]visit
+	Regions                             map[string]*Region
+	regionEpoch                         uint64
+	regionChanges                       map[string]uint64
+	HealthSource, Protection            string
+	HAStatus                            map[string]string
+	healthAt                            int64
+	downSamples                         map[string]int
+	Shared, Eligible                    map[string][]string
+	LastRoute                           map[string]lastRoute
+	Audit                               map[string][]DomainAudit
+	Nodes                               []Node
+	Checks                              map[string]*Cell
+	Log                                 []string
+	Config                              Config
+	Last, Blocked, Pass                 int64
+	Error                               string
+	Pins, Restored                      int
+	Snapshot                            string
+	stopping                            bool
 }
 
 var mu sync.Mutex
@@ -141,7 +160,17 @@ func paused(c Config, s string, n Node) bool {
 }
 
 func applyConfig(conf Config) {
+	state.regionEpoch++
+	now := time.Now().Unix()
 	for k, p := range pins {
+		if conf.Minutes < state.Config.Minutes {
+			p.Until -= int64(state.Config.Minutes-conf.Minutes) * 60
+			if p.Until <= now {
+				delete(pins, k)
+				continue
+			}
+			pins[k] = p
+		}
 		service, _, _ := strings.Cut(k, "/")
 		for _, n := range state.Nodes {
 			if n.Name == p.Name && (paused(conf, service, n) || conf.Domains[service] == nil) {
@@ -184,58 +213,49 @@ func applyConfig(conf Config) {
 			}
 		}
 	}
+	for service := range state.LastRoute {
+		if !reflect.DeepEqual(state.Config.Domains[service], conf.Domains[service]) {
+			delete(state.LastRoute, service)
+		}
+	}
+	if !reflect.DeepEqual(conf.Related, state.Config.Related) || !reflect.DeepEqual(conf.Triggers, state.Config.Triggers) || conf.LinkSeconds != state.Config.LinkSeconds {
+		state.visits = nil
+	}
 	state.Config = conf
+	reconcileRegions()
 	syncCustom()
 }
 func choose(s, addr string, skip map[string]bool) (Node, *Cell) {
-	if mac[addr] != "" {
-		addr = mac[addr]
+	if state.stopping {
+		return Node{}, nil
 	}
-	key := s + "/" + addr
+	device := deviceKey(addr)
 	now := time.Now().Unix()
-	pin := pins[key]
+	backup := useBackup(s)
+	eligible := candidates(s, backup, skip)
+	if len(eligible) == 0 {
+		return Node{}, nil
+	}
+	pin := affinityPin(s, device, now, eligible)
 	var winner Node
 	var best *Cell
 	total := 0
-	sticky := false
-	backup := useBackup(s)
-	for _, n := range state.Nodes {
+	for _, n := range eligible {
 		c := state.Checks[s+"/"+n.Name]
-		if c == nil || !c.Up || skip[n.Name] {
-			continue
-		}
-		if n.Backup != backup || paused(state.Config, s, n) {
-			continue
-		}
 		if pin.Name == n.Name && pin.Until > now {
-			winner = n
-			best = c
-			sticky = true
-			break
+			remember(s, device, n, now)
+			return n, c
 		}
 		if best == nil || c.Score+n.Weight > best.Score+winner.Weight {
-			best = c
-			winner = n
+			winner, best = n, c
 		}
 	}
-	if best == nil {
-		return winner, nil
+	for _, n := range eligible {
+		state.Checks[s+"/"+n.Name].Score += n.Weight
+		total += n.Weight
 	}
-	if !sticky {
-		for _, n := range state.Nodes {
-			c := state.Checks[s+"/"+n.Name]
-			if c == nil || !c.Up || skip[n.Name] {
-				continue
-			}
-			if n.Backup != backup || paused(state.Config, s, n) {
-				continue
-			}
-			total += n.Weight
-			c.Score += n.Weight
-		}
-		best.Score -= total
-	}
-	pins[key] = Pin{winner.Name, now + int64(state.Config.Minutes*60)}
+	best.Score -= total
+	remember(s, device, winner, now)
 	return winner, best
 }
 
@@ -258,7 +278,8 @@ func sniff(c net.Conn) (string, []byte) {
 	t.Handshake()
 	return host, b.Bytes()
 }
-func original(c *net.TCPConn, v6 bool) net.IP {
+func original(c *net.TCPConn, v6 bool) net.IP { return originalPort(c, v6, 443) }
+func originalPort(c *net.TCPConn, v6 bool, port uint16) net.IP {
 	raw, e := c.SyscallConn()
 	if e != nil {
 		return nil
@@ -272,7 +293,7 @@ func original(c *net.TCPConn, v6 bool) net.IP {
 	var errno syscall.Errno
 	if raw.Control(func(fd uintptr) {
 		_, _, errno = syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, uintptr(level), 80, uintptr(unsafe.Pointer(&a[0])), uintptr(unsafe.Pointer(&size)), 0)
-	}) != nil || errno != 0 || binary.BigEndian.Uint16(a[2:4]) != 443 {
+	}) != nil || errno != 0 || binary.BigEndian.Uint16(a[2:4]) != port {
 		return nil
 	}
 	if v6 {
@@ -349,12 +370,51 @@ func handle(c *net.TCPConn, v6 bool) {
 	mu.Lock()
 	s := serviceFor(host, state.Config)
 	via6 := six[host]
-	if s == "" {
-		state.Pass++
-	}
-	mu.Unlock()
 	var out net.Conn
 	var cell *Cell
+	var routed Node
+	helper := false
+	if s == "" {
+		now := time.Now().Unix()
+		owner, conflict := linkOwner(host, addr, now)
+		if conflict {
+			state.LinkConflicts++
+		}
+		if owner != "" {
+			routed, cell = linkNode(owner, addr, now)
+			if cell != nil {
+				s = owner
+				helper = true
+			} else {
+				state.LinkMisses++
+				state.Blocked++
+				mu.Unlock()
+				return
+			}
+		}
+		if s == "" {
+			state.Pass++
+		}
+	}
+	mu.Unlock()
+	if helper {
+		out = tunnel(routed.Port, host)
+		mu.Lock()
+		ok, ordinary := recheckLink(s, host, addr, time.Now().Unix(), routed, cell)
+		if ordinary {
+			via6 = six[host]
+		}
+		mu.Unlock()
+		if !ok && out != nil {
+			out.Close()
+			out = nil
+		}
+		if ordinary {
+			s = ""
+			cell = nil
+			helper = false
+		}
+	}
 	if s == "" {
 		if v6 && !via6 {
 			out, _ = net.DialTimeout("tcp6", net.JoinHostPort(dest.String(), "443"), 6*time.Second)
@@ -365,7 +425,7 @@ func handle(c *net.TCPConn, v6 bool) {
 			}
 			out = tunnel("12461", target)
 		}
-	} else {
+	} else if !helper {
 		skip := map[string]bool{}
 		for {
 			mu.Lock()
@@ -376,12 +436,22 @@ func handle(c *net.TCPConn, v6 bool) {
 			}
 			out = tunnel(n.Port, host)
 			if out != nil {
+				mu.Lock()
+				current := serviceFor(host, state.Config) == s && currentTunnel(s, addr, n, x, skip)
+				mu.Unlock()
+				if !current {
+					out.Close()
+					out = nil
+					skip[n.Name] = true
+					continue
+				}
 				cell = x
+				routed = n
 				break
 			}
 			skip[n.Name] = true
 			mu.Lock()
-			if state.Checks[s+"/"+n.Name] == x && !paused(state.Config, s, n) {
+			if slices.Contains(state.Nodes, n) && state.Checks[s+"/"+n.Name] == x && !paused(state.Config, s, n) {
 				if urls[s] == nil {
 					if h := state.Checks["HTTPS/"+n.Name]; h != nil {
 						tunnelFailure("HTTPS", n.Name, h)
@@ -410,6 +480,19 @@ func handle(c *net.TCPConn, v6 bool) {
 	}
 	if _, e := out.Write(b); e != nil {
 		return
+	}
+	if cell != nil {
+		mu.Lock()
+		if helper {
+			state.LinkHits++
+		} else if state.Checks[s+"/"+routed.Name] == cell && serviceFor(host, state.Config) == s {
+			recordVisit(s, addr, host, routed, time.Now().Unix())
+			if state.LastRoute == nil {
+				state.LastRoute = map[string]lastRoute{}
+			}
+			state.LastRoute[s] = lastRoute{routed.Name, time.Now().Unix()}
+		}
+		mu.Unlock()
 	}
 	done := make(chan int64, 1)
 	go func() { n, _ := io.Copy(out, c); out.(*net.TCPConn).CloseWrite(); done <- n }()
@@ -443,12 +526,20 @@ func listen(v6 bool) {
 
 // Preserve recent health when the plugin is reloaded. Never match on M numbers alone.
 func loadHealth(prev State, now int64) {
+	restoreRegions(prev, now)
 	if len(prev.Nodes) == 0 || prev.Last > now || now-prev.Last > 30 || prev.Error != "" {
 		return
 	}
 	for _, n := range state.Nodes {
 		if !slices.Contains(prev.Nodes, n) {
 			continue
+		}
+		// A restart must not turn a maintenance veto into a fresh success.
+		if v := prev.HAStatus[n.Name]; v != "" && v != "UP" {
+			if state.HAStatus == nil {
+				state.HAStatus = map[string]string{}
+			}
+			state.HAStatus[n.Name] = v
 		}
 		for svc := range urls {
 			if !probeEnabled(state.Config, svc, n) {
@@ -517,6 +608,23 @@ func applyNodes(list []Node) {
 				delete(pins, k)
 			}
 		}
+		state.LastRoute = nil
+		state.Shared = sharedEndpoints(list)
+		// Retain vetoes by route identity. A recovered upstream must pass
+		// fresh service probes even when its slot changed during downtime.
+		veto := map[string]string{}
+		for prev, next := range remap {
+			if status := state.HAStatus[prev]; status != "" && status != "UP" {
+				veto[next] = status
+			}
+		}
+		remapRegions(remap)
+		state.HAStatus = veto
+		state.healthAt = 0
+		state.downSamples = nil
+		if state.HealthSource != "" {
+			state.HealthSource = "mismatch"
+		}
 		state.Checks = fresh
 		state.Nodes = list
 		note("节点更新，重新验证")
@@ -531,7 +639,9 @@ func refresh() {
 	list := nodes(ha)
 	conf, e := readConfig(cfg)
 	nb := map[string]string{}
-	output, _ := exec.Command("ip", "neigh", "show", "dev", "br-lan").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	output, neighErr := exec.CommandContext(ctx, "ip", "neigh", "show", "dev", "br-lan").Output()
 	for _, line := range strings.Split(string(output), "\n") {
 		f := strings.Fields(line)
 		if len(f) >= 3 && f[1] == "lladdr" {
@@ -547,7 +657,10 @@ func refresh() {
 	json.Unmarshal(b, &v)
 	mu.Lock()
 	defer mu.Unlock()
-	mac = nb
+	if neighErr == nil {
+		updateNeighbours(nb)
+	}
+	six = map[string]bool{}
 	for _, r := range v.Route.Rules {
 		if r.Override_address != "" {
 			six[r.Override_address] = true
@@ -566,6 +679,30 @@ func refresh() {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--direct-links" {
+		c, e := readConfig(cfg)
+		if e != nil {
+			os.Exit(1)
+		}
+		printDirectLinks(c)
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--release-default" {
+		if !clearDefault() {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--preview" {
+		if !preview(os.Args[2]) {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--inspect" {
+		inspect()
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "--check-layout" {
 		c, e := readConfig(os.Args[2])
 		if e != nil || !validLayout(c, nodes(ha), os.Args[3]) {
@@ -591,12 +728,20 @@ func main() {
 		}
 	}
 	syncCustom()
+	var guard defaultGuard
+	syncRuntime(&guard, true)
+	restoreSessions(snapshotPath, time.Now().Unix())
+	onShutdown()
 	go listen(false)
 	go listen(true)
 	go check()
+	go regionLoop()
 	for i := 0; ; i++ {
-		if i%3 == 0 {
+		if i > 0 && i%3 == 0 {
 			refresh()
+		}
+		if i > 0 {
+			syncRuntime(&guard, i%10 == 0 || i%3 == 0 && auditChanged())
 		}
 		if os.Remove(dir+"test") == nil {
 			select {
@@ -604,14 +749,11 @@ func main() {
 			default:
 			}
 		}
+		flushSessions(snapshotPath, false)
 		mu.Lock()
 		state.Last = time.Now().Unix()
-		for k, p := range pins {
-			if p.Until < state.Last {
-				delete(pins, k)
-			}
-		}
 		state.Pins = len(pins)
+		state.Eligible = currentChoices()
 		b, _ := json.Marshal(state)
 		ready := readyForTraffic()
 		mu.Unlock()

@@ -24,12 +24,15 @@ func fail(text string) observation { return observation{result: text} }
 func pass(text string) observation { return observation{ok: true, result: text} }
 
 // Use only fixed, anonymous requests. No redirects, cookies, account data or environment proxy.
-func probe(service string, n Node) observation {
+func probeTransport(n Node) *http.Transport {
 	proxy := &url.URL{Scheme: "socks5", Host: net.JoinHostPort("127.0.0.1", n.Port)}
-	tr := &http.Transport{
+	return &http.Transport{
 		Proxy: http.ProxyURL(proxy), DisableKeepAlives: true, ForceAttemptHTTP2: true,
 		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second, MaxResponseHeaderBytes: 65536,
 	}
+}
+func probe(service string, n Node) observation {
+	tr := probeTransport(n)
 	defer tr.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

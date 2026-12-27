@@ -17,6 +17,7 @@ test-ui:
 	sh tests/ui.sh
 
 test-net:
+	bash tests/direct.sh
 	sh tests/netns.sh
 
 # Build a fresh staging directory. Never install into a running system.
@@ -29,3 +30,5 @@ stage: build
 	install -Dm755 pkg/etc/init.d/svcpool build/rootfs/etc/init.d/svcpool
 	install -Dm644 pkg/usr/lib/lua/luci/controller/svcpool.lua build/rootfs/usr/lib/lua/luci/controller/svcpool.lua
 	install -Dm644 pkg/usr/lib/lua/luci/view/svcpool.htm build/rootfs/usr/lib/lua/luci/view/svcpool.htm
+	install -Dm755 pkg/etc/init.d/ceac-route build/rootfs/etc/init.d/ceac-route
+	install -Dm755 pkg/etc/ceac-route/rules build/rootfs/etc/ceac-route/rules

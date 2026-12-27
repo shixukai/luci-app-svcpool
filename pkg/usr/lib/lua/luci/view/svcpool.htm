@@ -4,19 +4,37 @@
 <style>
 #svedit{border:1px solid #8293ab66;padding:18px;border-radius:10px;margin:16px 0}
 #svedit h3{margin:0 0 12px}
-#svtabs,#svrules .choices,#svoptions,#svactions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#svtabs,#svrules .choices,#svrules .domains,#svoptions,#svactions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 #svedit button,#svmatrix button{font:inherit;cursor:pointer;border-radius:6px;padding:6px 14px;background:transparent;color:inherit;border:1px solid #8293ab77}
 #svmatrix button{display:block;margin-top:6px;font-size:13px;padding:4px 9px;color:#2481cd}
 #svedit button[aria-pressed=true],#svedit #svsave{background:#1265bb;color:white;border-color:transparent}
 #svedit button:disabled{opacity:.6;cursor:default}
 #svrules .choices{align-items:stretch}
+#svrules .domains,#svrules .route,#svdefault{margin-top:12px}
+#svrules .route,#svmatrix .route{line-height:1.6;overflow-wrap:anywhere}
+#svrules .route{display:flex;flex-wrap:wrap;gap:0 1.5em}
+#svrules .choices small:empty,#svrules details[hidden]{display:none}
+#svrules details{overflow-wrap:anywhere}
+#svrules summary{cursor:pointer;padding:4px 0}
+#svrules ul{margin:4px 0;max-height:12em;overflow:auto}
+#svdefault{border-top:1px solid #8293ab44;padding-top:12px}
+#svdefault label,#svprotect{cursor:pointer}
+#svdefault small{display:block;margin:4px 0}
+#svedit .caution,#svmatrix .caution,#svinfo .caution{color:#b35b0a}
+#svmatrix .route{font-size:13px;width:14em;margin-top:4px}
+#svmatrix .route span,#svmatrix .region{display:block}
+#svmatrix .region,#svrules .region{overflow-wrap:anywhere}
+#svname,#svrules input[type=text]{box-sizing:border-box;max-width:100%}
 #svrules .choices label{padding:10px;border-radius:7px;border:1px solid #8293ab66;flex:1;min-width:135px;margin:0;cursor:pointer}
 #svrules label:has(:checked){background:#1681e80d;border-color:#2984cc}
 #svrules small{display:block;margin:4px 0 0 22px}
 #svrules .mode{padding:9px 12px;margin-top:10px;background:#1681e810;border-left:3px solid #2984cc}
 #svrules .warn{background:#ed9b121a;border-left-color:#d67910;font-weight:600}
 #svrules .reserve label:has(:checked){background:#ed9b120f;border-color:#d67910}
-#svrules textarea{width:100%;box-sizing:border-box;resize:vertical;margin:6px 0;font:14px/1.45 monospace}
+#svedit .links{margin-top:12px}
+#svedit .links summary{cursor:pointer;padding:4px 0}
+#svedit .links label{flex:1 1 240px;min-width:0}
+#svedit textarea{width:100%;box-sizing:border-box;resize:vertical;margin:6px 0;font:14px/1.45 monospace}
 #svrules p{margin:14px 0 4px}
 #svoptions{margin:12px 0 16px}
 #svoptions input{width:6em}
@@ -24,19 +42,35 @@
 #svmatrix td,#svmatrix th{text-align:left;padding:10px;border-bottom:1px solid #8293ab44}
 #svmatrix td:not(:first-child),#svmatrix th:not(:first-child){min-width:9.5em}
 #svmatrix td:first-child,#svmatrix th:first-child{position:sticky;left:0;background:Canvas;color:CanvasText}
+@media(max-width:600px){
+ #svedit{padding:10px}
+ #svmatrix .route{width:8em}
+ #svmatrix td:first-child,#svmatrix th:first-child{max-width:8em;overflow-wrap:anywhere}
+}
 </style>
 <div id="svedit">
 <h3>全局域网规则</h3>
 <div id="svtabs"></div>
 <div style="margin-top:12px"><input type="text" id="svname" maxlength="32" aria-label="新规则名称" placeholder="输入自定义规则名称"> <button type="button" id="svnew" disabled>＋ 新增规则</button> <small>自定义规则使用通用 HTTPS 健康检测。</small></div><div id="svrules"></div>
 <small>每行一个域名。*.x.com 匹配子域名，根域 x.com 需单列。仅适用于 PassWall 已接管并能识别域名的 HTTPS 连接。</small>
-<div id="svoptions"><label>会话空闲时间（分钟） <input type="number" id="svmin" min="1" max="1440" required></label><label>正常检测间隔（秒） <input type="number" id="svsec" min="120" max="3600" required></label></div>
+<details class="links" id="svdirectPanel">
+<summary>直连主站与辅助域名（全局）</summary>
+<small>仅对已经直连的 IPv4 主站生效。按地址识别，共用主站 IP 可能误触发。最后一次匹配起 120 秒内，同设备访问相同辅助 IP 优先直连。每行先填一个主站，再用空格分隔辅助域名。最多 8 个主站，每站最多 8 个辅助域名。均填完整小写域名，不能命中服务匹配规则。主站不能兼作辅助域名。</small>
+<textarea id="svdirect" rows="3" aria-label="直连主站与辅助域名" placeholder="main.example.test static.example.test api.example.test"></textarea>
+</details>
+<div id="svdefault">
+<label><input type="checkbox" id="svprotect" disabled aria-describedby="svimpact"> 禁止普通代理使用备用节点</label> · <span id="svprotection"></span>
+<small id="svimpact"></small>
+<small>服务明确勾选的备用节点仍可使用。已有连接、健康检查和共用端点仍可能消耗备用额度。</small>
+</div>
+<div id="svoptions"><label>服务域名关联时长（秒） <input type="number" id="svlink" min="10" max="300" required></label><label>会话空闲时间（分钟） <input type="number" id="svmin" min="1" max="1440" required></label><label>正常检测间隔（秒） <input type="number" id="svsec" min="120" max="3600" required></label></div>
 <div id="svactions"><button type="button" id="svsave" disabled>保存全部规则</button><span id="svmsg" role="status"></span></div>
 </div>
 <h3>当前运行状态</h3>
-<p>新会话按所选可用节点的 PassWall 权重分配。主备同时勾选时，主节点全部不可用才用备用，主节点恢复后新连接回主。无可用节点时暂停新连接。既有连接保持不变。</p>
-<p>首次失败后 30 秒复检，连续失败 2 次或明确提示地区限制时剔除。剔除后每 5 分钟检测，连续成功 3 次后恢复。</p>
-<p>仅检测公开接口，无法验证登录后的账号地区资格或对话能否成功。DNS 只作诊断，HTTPS 用于自定义规则的可用性判断。</p>
+<p>当前可分配节点按生效中的规则显示。新会话按所选可用节点的 PassWall 权重分配。主备同时勾选时，主节点全部不可用才用备用，主节点恢复后新连接回主。无可用节点时暂停新连接。既有连接保持不变。</p>
+<p>服务首次检测失败后 30 秒复检，连续失败 2 次或接口明确提示地区限制时剔除。剔除后每 5 分钟检测，连续成功 3 次后恢复。</p>
+<p id="svregions" hidden>Antigravity 和同组服务仅对已选主节点检测地区，备用节点不做此项检测。Google 条款页显示的匿名访问地区连续 2 次不在公开支持名单内时暂停分配，连续 3 次在名单内后恢复。地区未知不会单独触发备用。登录和对话仍需实测。</p>
+<p>仅检测公开接口，无法验证登录后的账号地区资格或对话能否成功。表格中的 DNS 探测只作诊断，HTTPS 用于自定义规则的可用性判断。</p>
 <div style="overflow:auto"><table class="table" id="svmatrix"></table></div>
 <p>每格列出检测状态、现有连接数 / 累计连接数、已结束连接的双向流量和下次预计检测时间。</p>
 <button type="button" class="cbi-button cbi-button-action" id="svtest">提前检测在线节点</button> <small>复检和恢复仍按原定时间执行。</small>
@@ -48,6 +82,74 @@
 const $=id=>document.getElementById('sv'+id),base='<%=url("admin","services","svcpool")%>/',add=(p,t,x)=>{const a=document.createElement(t);p.appendChild(a);a.textContent=x||'';return a};
 let config,layout,original,busy=false,stale=true,version=0;
 const panels=new Map(),list=v=>Array.isArray(v)?v:[];
+const domainsOf=p=>p.t.value.split(/\s+/).filter(Boolean);
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const impact=enabled=>enabled?'本机经 1181 的普通代理新 TCP 连接（含未命中服务的流量）只按原权重分配给 HAProxy 确认可用的主节点。无可用主节点时暂停这类新连接。':'本机经 1181 的普通代理新 TCP 连接继承 HAProxy 主备策略，主节点不可用时可能使用备用额度。';
+function showImpact(){
+ const enabled=$('protect').checked;
+ $('impact').textContent=(enabled!==!!config.ProtectDefault?'保存后生效。':'')+impact(enabled);
+}
+function showRoute(el,d,s,active){
+ const last=d.LastRoute?.[s],names=list(d.Eligible?.[s]);
+ el.textContent='';
+ const current=!active?'原路由运行中':!d.Config.Domains[s]?'规则尚未生效':!d.Eligible?'状态未知':names.join('、')||'暂无可用节点';
+ add(el,'span','当前可分配 · '+current).className=active&&!names.length?'caution':'';
+ add(el,'span','最近一次新连接 · '+(last?.Name&&last.At>0?last.Name+' · '+new Date(last.At*1000).toLocaleString('zh-CN',{hour12:false}):'暂无记录'));
+}
+const dnsText={proxy:'DNS 代理',gfw:'DNS 已匹配 GFW',direct:'DNS 直连',block:'DNS 拦截',missing:'DNS 未覆盖'};
+const ipv6Text={dynamic:'IPv6 跟随路由器 DNS',exact:'IPv6 已覆盖',partial:'IPv6 部分覆盖',missing:'IPv6 未覆盖'};
+const conflictText={fixed:'命中固定出口',direct:'直连冲突',block:'拦截冲突',unknown:'冲突未知'};
+function issues(a,ipv6){
+ const items=[];
+ if(a.Conflict)items.push(conflictText[a.Conflict]||'冲突未知');
+ if(!['proxy','gfw'].includes(a.DNS))items.push(dnsText[a.DNS]||'DNS 未知');
+ if(ipv6&&a.IPv6!=='exact'&&a.IPv6!=='dynamic')items.push(ipv6Text[a.IPv6]||'IPv6 未知');
+ return items
+}
+function showAudit(p){
+ const domains=domainsOf(p);
+ const draft=p.preview&&same(domains,p.preview.domains);
+ const rows=draft?p.preview.rows:same(domains,p.running)?p.audit:[];
+ const title=draft?'域名预检':'当前规则';
+ const stamp=JSON.stringify([title,rows]);
+ if(stamp===p.stamp)return;
+ p.stamp=stamp;
+ p.details.hidden=!rows.length;
+ p.items.textContent='';p.summary.textContent='';
+ if(!rows.length)return;
+ const flags=new Set();
+ for(const a of rows){
+  const warnings=issues(a,true);
+  warnings.forEach(w=>flags.add(w));
+  const labels=[dnsText[a.DNS]||'DNS 未知',ipv6Text[a.IPv6]||'IPv6 未知'];
+  if(a.Conflict)labels.push(conflictText[a.Conflict]||'冲突未知');
+  add(p.items,'li',a.Domain+' · '+labels.join(' · ')).className=warnings.length?'caution':''
+ }
+ p.summary.className=flags.size?'caution':'';
+ p.summary.textContent=title+' · '+rows.length+' 个域名 · '+([...flags].join('、')||'未发现覆盖问题');
+}
+async function preview(p,domains){
+ p.preview=null;showAudit(p);
+ p.feedback.textContent='检查中…';
+ try{
+  const body=new URLSearchParams({token:'<%=token%>',op:'preview',domains:JSON.stringify(domains)});
+  const response=await fetch(base+'submit',{method:'POST',body});
+  const data=await response.json();
+  if(data.error){p.feedback.textContent=data.error;return}
+  const rows=list(data.results);
+  if(!response.ok||!same(rows.map(a=>a.Domain).sort(),domains.slice().sort()))throw Error();
+  p.preview={domains,rows};showAudit(p);p.feedback.textContent='';
+  return rows
+ }catch(e){p.feedback.textContent='域名检查失败，请重试'}
+}
+async function checkDomains(p){
+ if(busy)return;
+ const domains=domainsOf(p);
+ if(!domains.length){p.feedback.textContent='请先填写域名';return}
+ busy=true;version++;lock();
+ try{if(await preview(p,domains))p.details.open=true}
+ finally{busy=false;lock()}
+}
 const paused=(c,s,n)=>n.Backup?!list(c.BackupRoutes?.[s]).includes(n.Route):
  c.SelectedRoutes?.[s]!=null?!list(c.SelectedRoutes[s]).includes(n.Route):
  list(c.Exclude?.[s]).includes(n.Name)||list(c.PausedRoutes?.[s]).includes(n.Route);
@@ -56,9 +158,10 @@ function select(s,jump){
  if(jump){$('edit').scrollIntoView({block:'start'});panels.get(s).t.focus({preventScroll:true})}
 }
 const builtins=['Gemini','GitHub','ChatGPT','Claude','Antigravity','X'];
+const validName=s=>s===s.trim()&&/^[一-鿿A-Za-z0-9][一-鿿A-Za-z0-9 _.-]{0,31}$/.test(s);
 function valid(s,old){
  const reserved=[...builtins,'DNS','HTTPS','constructor','prototype','__proto__',...[...panels.keys()].filter(k=>k!==old)];
- if(!/^[一-鿿A-Za-z0-9][一-鿿A-Za-z0-9 _.-]{0,31}$/.test(s)||reserved.some(k=>k.toLowerCase()===s.toLowerCase())){
+ if(!validName(s)||reserved.some(k=>k.toLowerCase()===s.toLowerCase())){
   $('msg').textContent='名称重复或无效。用中英文或数字开头，可含空格、下划线、点和短横线，最多 32 个字符。';return false
  }
  return true
@@ -66,6 +169,12 @@ function valid(s,old){
 function createPanel(s,domains,nodes){
   const tab=add($('tabs'),'button',s),el=add($('rules'),'div');
   tab.type='button';tab.onclick=()=>select(s);
+  const route=add(el,'div');route.className='route';
+  const groupBar=add(el,'div');groupBar.className='domains';
+  const affinity=add(add(groupBar,'label','会话组 '),'input');
+  affinity.type='text';affinity.placeholder='留空按服务独立选路';affinity.setAttribute('aria-label',s+' 会话组');
+  if(domains.length&&typeof config.Affinity?.[s]==='string')affinity.value=config.Affinity[s];
+  add(groupBar,'span','同一设备访问同组服务时，优先共用可用出口，各服务仍按自己的节点选择和主备规则分配。组名区分大小写。');
   add(el,'p','主节点');
   const choices=add(el,'div');choices.className='choices';
   add(el,'p','备用节点 · 勾选后会定期轻量探测，消耗少量额度');
@@ -74,12 +183,17 @@ function createPanel(s,domains,nodes){
   const mode=add(el,'div');mode.setAttribute('role','status');
   const boxes=nodes.map(n=>{
    const l=add(n.Backup?reserve:choices,'label'),b=add(l,'input');b.type='checkbox';
-   b.checked=domains.length?!paused(config,s,n):!n.Backup;
+   const group=nodes.filter(m=>!!m.Backup===!!n.Backup&&m.Route===n.Route);
+   b.checked=domains.length?group.some(m=>!paused(config,s,m)):!n.Backup;
    add(l,'strong',' '+n.Name+' · 权重 '+n.Weight);
-   const h=add(l,'small');
-   if(n.SharedWith)add(l,'small','与 '+n.SharedWith+' 共用服务器和端口，可能同时失效');
-   const box={b,n,h};b.onchange=updateMode;
-   return box
+   if(group.length>1)add(l,'small','同一线路，与 '+group.filter(m=>m!==n).map(m=>m.Name).join('、')+' 联动勾选');
+   const h=add(l,'small'),region=n.Backup?null:add(l,'small'),ha=add(l,'small'),shared=add(l,'small');
+   shared.className='caution';
+   b.onchange=()=>{
+    for(const peer of boxes)if(group.includes(peer.n))peer.b.checked=b.checked;
+    updateMode()
+   };
+   return {b,n,h,region,ha,shared}
   });
   function updateMode(){
    const main=boxes.some(x=>x.b.checked&&!x.n.Backup),backup=boxes.some(x=>x.b.checked&&x.n.Backup);
@@ -92,16 +206,34 @@ function createPanel(s,domains,nodes){
    }
   }
   updateMode();
-  add(el,'p',s+' · 匹配域名');const t=add(el,'textarea');t.rows=5;t.setAttribute('aria-label',s+' 匹配域名');t.value=domains.join('\n');
-  const panel={tab,el,boxes,t,updateMode,prior:domains.length?s:null};panels.set(s,panel);
+  const bar=add(el,'div');bar.className='domains';
+  const label=add(bar,'span',s+' · 匹配域名'),check=add(bar,'button','检查域名'),feedback=add(bar,'span');
+  check.type='button';feedback.setAttribute('role','status');
+  const t=add(el,'textarea');t.rows=5;t.setAttribute('aria-label',s+' 匹配域名');t.value=domains.join('\n');
+  const details=add(el,'details'),summary=add(details,'summary'),items=add(details,'ul');details.hidden=true;
+  const links=add(el,'details');links.className='links';
+  add(links,'summary','关联域名（可选）');
+  add(links,'div','同一设备成功访问触发域名后，辅助域名在会话有效期和关联时长内跟随该出口，不单独启用备用。多个服务同时触发同一辅助域名时沿用原路径。');
+  add(links,'div','两栏同时填写或同时留空。每栏最多 32 个完整小写域名，每行一个。触发域名须命中本服务，辅助域名不能命中任何服务。');
+  const fields=add(links,'div');fields.className='domains';
+  function linkField(title,values){
+   const input=add(add(fields,'label',title),'textarea');input.rows=3;
+   if(domains.length)input.value=list(values).join('\n');
+   return input
+  }
+  const triggers=linkField('触发域名',config.Triggers?.[s]),related=linkField('辅助域名',config.Related?.[s]);
+  links.open=!!(triggers.value||related.value);
+  const panel={tab,el,route,boxes,affinity,t,links,triggers,related,feedback,details,summary,items,updateMode,prior:domains.length?s:null};panels.set(s,panel);
+  check.onclick=()=>checkDomains(panel);
+  t.oninput=()=>{feedback.textContent='';panel.preview=null;showAudit(panel)};
   if(!builtins.includes(s)){
-   const tools=add(el,'p'),name=add(tools,'input');name.value=s;name.maxLength=32;name.setAttribute('aria-label','修改规则名称');
+   const tools=add(el,'p'),name=add(tools,'input');name.type='text';name.value=s;name.maxLength=32;name.setAttribute('aria-label','修改规则名称');
    const rename=add(tools,'button','重命名'),remove=add(tools,'button','删除规则');
    rename.type=remove.type='button';
    rename.onclick=()=>{
     const next=name.value.trim();if(busy||next===s||!valid(next,s))return;
-    panels.delete(s);const previous=s;s=next;panels.set(s,panel);tab.textContent=s;
-    for(const item of el.querySelectorAll('p'))if(!item.children.length&&item.textContent===previous+' · 匹配域名')item.textContent=s+' · 匹配域名';
+    panels.delete(s);s=next;panels.set(s,panel);tab.textContent=s;
+    label.textContent=s+' · 匹配域名';affinity.setAttribute('aria-label',s+' 会话组');
     t.setAttribute('aria-label',s+' 匹配域名');$('edit').oninput();refresh()
    };
    remove.onclick=()=>{
@@ -113,7 +245,11 @@ function createPanel(s,domains,nodes){
 function init(saved,nodes){
  config=JSON.parse(saved);original=saved;
  $('min').value=config.Minutes;$('sec').value=config.Interval??180;
- for(const [s,domains] of Object.entries(config.Domains))createPanel(s,domains,nodes);
+ $('link').value=config.LinkSeconds||60;
+ $('direct').value=Object.entries(config.DirectLinks||{}).map(([host,aux])=>[host,...list(aux)].join(' ')).join('\n');
+ $('directPanel').open=!!$('direct').value;
+ $('protect').checked=!!config.ProtectDefault;$('protect').onchange=showImpact;showImpact();
+ for(const [s,domains] of Object.entries(config.Domains))createPanel(s,list(domains),nodes);
  $('new').onclick=()=>{
   const s=$('name').value.trim();
   if(panels.size>=50){$('msg').textContent='最多支持 50 项服务';return}
@@ -125,14 +261,36 @@ function init(saved,nodes){
 }
 function lock(){ $('save').disabled=busy||stale||!config;
  $('new').disabled=$('save').disabled;
- for(const el of $('edit').querySelectorAll('input,textarea'))el.disabled=busy
+ for(const el of $('edit').querySelectorAll('input,textarea,#svrules button'))el.disabled=busy||!config
+}
+const haText={live:'实时',stale:'已过期，仅供参考',unavailable:'无法读取',mismatch:'与节点表不匹配'};
+const snapshotText={ready:'快照已写入',pending:'快照待写入',error:'快照写入失败'};
+const protectionText={inherit:'当前继承 HAProxy 主备策略',active:'主节点限制已生效',pending:'保护设置等待生效',error:'保护设置异常，普通代理仍可能消耗备用流量'};
+function haLabel(d,n){
+ if(d.HealthSource==='mismatch')return 'HAProxy UNKNOWN（节点不匹配）';
+ const status=d.HAStatus?.[n.Name]||'UNKNOWN';
+ return 'HAProxy '+status+(d.HealthSource==='live'?'':d.HealthSource==='stale'?'（过期）':'（未确认）')
 }
 const clock=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
-function renderCell(td,c,off){
+function showRegion(el,r){
+ el.textContent='';el.title='';el.className='region';
+ if(!r)return;
+ const supported=r.Status==='ok'&&r.Country;
+ const country=r.Country?' · '+r.Country:'';
+ let status=r.At?'未知':'待检测';
+ if(supported)status=country+' · 在公开支持名单内';
+ if(r.Status==='retry')status='待复检'+country;
+ if(r.Status==='blocked')status=country?country+' · 未列入公开支持名单 · 暂停分配':'未知 · 继续暂停';
+ if(r.Status==='recovering')status='恢复 '+(r.Good||0)+'/3'+country+' · 暂停分配';
+ el.textContent='Google 地区'+status;
+ if(!supported)el.classList.add('caution');
+ el.title=['Google 条款页匿名检测',r.At>0?'上次 '+clock(r.At):'',r.Next>0?'下次 '+clock(r.Next):''].filter(Boolean).join(' · ')
+}
+function renderCell(td,c,off,region){
  if(!c){td.textContent=off?'未选用':'待检测';return}
  const phase=c.Phase||(c.Up?(c.Fail?'retry':'online'):c.Fail>=2?'offline':'warmup');
  const label={
-  warmup:'待确认',online:'探测通过',retry:'等待复检',offline:'已剔除',region:'地区限制 · 已剔除',
+  warmup:'待确认',online:region?'公开接口可达':'探测通过',retry:'等待复检',offline:'已剔除',region:'地区限制 · 已剔除',
   recovering:'恢复检测 '+(c?.OK||0)+'/3'
  }[phase]||'待检测';
  const heading=add(td,'strong',off?'未选用':label);
@@ -148,82 +306,194 @@ async function refresh(expected){
  try{
  const {mode,data:d,saved}=await (await fetch(base+'state',{cache:'no-store'})).json();
  if(ticket!==version)return;
-const expired=!d?.Last||Date.now()/1000-d.Last>18;
-const active=!expired&&mode.trim()==='active';
-$('info').textContent=(expired?'状态过期':active?'全局域网运行中':'原路由运行中')+' · 保持中的会话 '+(d?.Pins||0)+' · 转发失败\u00a0'+(d?.Blocked||0)+(d?.Error?' · '+d.Error:'');
-$('log').textContent=list(d?.Log).join('\n');
+ const expired=!d?.Last||Date.now()/1000-d.Last>18;
+ const active=!expired&&mode.trim()==='active';
+ $('info').textContent=(expired?'状态过期':active?'全局域网运行中':'原路由运行中')+' · 保持中的会话 '+(d?.Pins||0)+' · 转发失败\u00a0'+(d?.Blocked||0)+(d?.Error?' · '+d.Error:'');
+ if(Number.isInteger(d?.LinkHits))add($('info'),'span',' · 关联命中 '+d.LinkHits+' · 关联冲突 '+(d.LinkConflicts||0));
+ if(Number.isInteger(d?.Restored))add($('info'),'span',' · 本次启动恢复 '+d.Restored+' 条绑定');
+ if(d?.Snapshot)add($('info'),'span',' · '+(snapshotText[d.Snapshot]||'快照状态未知')).className=d.Snapshot==='error'?'caution':'';
+ $('log').textContent=list(d?.Log).join('\n');
+ add($('info'),'span',' · HAProxy 基础状态 · '+(haText[d?.HealthSource]||'未知')).className=d?.HealthSource==='live'?'':'caution';
+ $('protection').textContent=protectionText[d?.Protection]||'当前状态未知';
+ $('protection').className=['active','inherit'].includes(d?.Protection)?'':'caution';
 
  if(expired||!d.Nodes?.length||!d.Config?.Domains||!d.Nodes.every(n=>n.Route))throw Error();
  const signature=d.Nodes.map(n=>n.Name+'='+n.Route+'='+n.Weight).join(',');
  if(!config){init(saved,d.Nodes);layout=signature}
  stale=layout!==signature||saved!==(expected||original);
  if(stale){$('msg').textContent='规则或节点已变化，请复制未保存的修改后刷新页面';return}
- if(expected){original=saved;config=JSON.parse(saved);for(const [s,p] of panels)p.prior=s;$('msg').textContent='已保存并回读配置，运行状态以表格为准'}
+ if(expected){
+  original=saved;config=JSON.parse(saved);showImpact();
+  for(const [s,p] of panels){
+   p.prior=s;p.feedback.textContent='';
+   if(p.preview)p.preview.saved=true
+  }
+  $('msg').textContent='已保存并回读配置，运行状态以表格为准'
+ }
+ const group=d.Config.Affinity?.Antigravity;
+ $('regions').hidden=!d.Regions;
  const table=$('matrix');table.textContent='';
  const row=add(table,'tr');add(row,'th','服务');
- for(const n of d.Nodes)add(row,'th',(n.Backup?'备用 ':'')+n.Name+' · 权重 '+n.Weight);
+ for(const n of d.Nodes){
+  const th=add(row,'th',(n.Backup?'备用 ':'')+n.Name+' · 权重 '+n.Weight);
+  add(th,'div',haLabel(d,n))
+ }
  for(const s of [...panels.keys(),'DNS','HTTPS']){
   const r=add(table,'tr'),td=add(r,'td',s),panel=panels.get(s);
-  if(panel){const b=add(td,'button','编辑规则');b.type='button';b.onclick=()=>select(s,true)}
+  if(panel){
+   const b=add(td,'button','编辑规则');b.type='button';b.onclick=()=>select(s,true);
+   const route=add(td,'div');route.className='route';
+   showRoute(route,d,s,active);showRoute(panel.route,d,s,active);
+   if(typeof d.Config.Affinity?.[s]==='string')add(route,'span','会话组 · '+d.Config.Affinity[s]);
+   // The running rules and their audit may catch up after the save readback.
+   const rows=list(d.Audit?.[s]);
+   panel.running=list(d.Config.Domains[s]);
+   panel.audit=same(rows.map(a=>a.Domain),panel.running)?rows:[];
+   if(panel.audit.length){
+    if(panel.preview?.saved&&same(panel.running,panel.preview.domains))panel.preview=null;
+    const count=panel.audit.filter(a=>issues(a,true).length).length;
+    if(count)b.textContent+=' · '+count+' 个域名有提示'
+   }
+   showAudit(panel)
+  }
+  const linked=s==='Antigravity'||(group&&d.Config.Affinity[s]===group);
   d.Nodes.forEach((n,i)=>{
    const c=d.Checks?.[s+'/'+n.Name],cell=add(r,'td');
    const off=panel?paused(d.Config,s,n):false;
+   const region=linked&&!n.Backup&&!off&&d.Regions&&(d.Regions[n.Name]||{});
    if(n.Backup&&(off||!panel&&!c?.At)){
     add(cell,'strong',panel?'未选用 · 不探测':'未探测').style.color='gray';
     if(c?.Active||c?.Count||c?.Bytes){
      add(cell,'div','既有连接 '+(c.Active||0)+' / 累计 '+(c.Count||0));
      add(cell,'small','累计流量 '+((c.Bytes||0)/1048576).toFixed(1)+' MiB')
     }
-   }else renderCell(cell,c,off);
+   }else renderCell(cell,c,off,region);
+   if(region)showRegion(add(cell,'small'),region);
    if(panel){
-    const x=panel.boxes[i];
-    x.health=n.Backup&&off?'':c?.Up?(c.Phase==='retry'?'等待复检':'探测通过'):c?.Phase==='recovering'?'恢复检测 '+(c.OK||0)+'/3':c?'当前不可用':'待检测';
+    const x=panel.boxes[i],shared=list(d.Shared?.[n.Name]);
+    if(x.region)showRegion(x.region,region);
+    x.ha.textContent=haLabel(d,n);
+    x.ha.className=d.HealthSource==='live'&&d.HAStatus?.[n.Name]==='UP'?'':'caution';
+    const peers=shared.length?shared.join('、'):n.SharedWith;
+    x.shared.textContent=peers?'与 '+peers+' 共用端点，可能同时失效':'';
+    x.health=n.Backup&&off?'':c?.Up?(c.Phase==='retry'?'等待复检':region?'公开接口可达':'探测通过'):c?.Phase==='recovering'?'恢复检测 '+(c.OK||0)+'/3':c?'当前不可用':'待检测';
     x.color=c?.Up?'#21814b':'#ad4b19';
     if(!n.Backup){x.h.textContent=x.health;x.h.style.color=x.color}
    }
   });
   if(panel)panel.updateMode()
  }
- }catch(e){stale=true;$('info').textContent='状态过期或读取失败，暂时无法保存';if(expected)$('msg').textContent='回读失败，请刷新核对'}
+ }catch(e){
+  if(ticket!==version)return;
+  stale=true;$('info').textContent='状态过期或读取失败，以下为上次状态，暂时无法保存';
+  $('protection').textContent='当前状态未知';
+  if(expected)$('msg').textContent='回读失败，请刷新核对'
+ }
  finally{lock()}
+}
+function readLinks(c,msg){
+ c.LinkSeconds=+$('link').value;
+ c.Triggers=Object.create(null);c.Related=Object.create(null);c.DirectLinks=Object.create(null);
+ const rules=Object.values(c.Domains).flat();
+ const matches=(host,patterns)=>patterns.some(d=>d.startsWith('*.')?host.endsWith(d.slice(1)):host===d);
+ const exact=d=>d.length<=253&&/^[a-z0-9][a-z0-9.-]{0,250}[.][a-z]{2,24}$/.test(d)&&
+  d.split('.').every(l=>/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
+ const words=text=>text.split(/\s+/).filter(Boolean);
+ for(const [s,p] of panels){
+  const triggers=words(p.triggers.value),related=words(p.related.value);
+  if(!triggers.length&&!related.length)continue;
+  for(const [field,values] of [[p.triggers,triggers],[p.related,related]]){
+   let error;
+   if(!values.length)error='触发域名和辅助域名须同时填写或同时留空';
+   else if(values.length>32||new Set(values).size!==values.length||!values.every(exact))error='每栏最多填写 32 个不重复的完整小写域名';
+   else if(field===p.triggers&&!values.every(d=>matches(d,c.Domains[s])))error='触发域名须命中本服务的匹配域名';
+   else if(field===p.related&&values.some(d=>matches(d,rules)))error='辅助域名不能命中任何服务的匹配域名';
+   if(error){select(s);p.links.open=true;field.focus();msg.textContent='「'+s+'」'+error;return false}
+  }
+  c.Triggers[s]=triggers;c.Related[s]=related
+ }
+ const lines=$('direct').value.split('\n');
+ for(const [i,line] of lines.entries()){
+  const [host,...aux]=words(line);
+  if(!host)continue;
+  let error;
+  if(c.DirectLinks[host]||Object.keys(c.DirectLinks).length>=8)error='最多填写 8 个不同主站';
+  else if(!aux.length||aux.length>8||new Set(aux).size!==aux.length)error='每站须填写 1 至 8 个不同辅助域名';
+  else if(![host,...aux].every(exact))error='须填写完整小写域名';
+  else if([host,...aux].some(d=>matches(d,rules)))error='域名不能命中任何服务的匹配域名';
+  if(error){$('directPanel').open=true;$('direct').focus();msg.textContent='直连第 '+(i+1)+' 行，'+error;return false}
+  c.DirectLinks[host]=aux
+ }
+ const helpers=new Set([...Object.values(c.Related),...Object.values(c.DirectLinks)].flat());
+ const overlap=Object.keys(c.DirectLinks).find(d=>helpers.has(d));
+ if(overlap){
+  $('directPanel').open=true;$('direct').focus();msg.textContent='直连主站 '+overlap+' 不能兼作辅助域名';return false
+ }
+ return true
 }
 async function send(op){
  const save=op==='save',msg=$(save?'msg':'probe'),b=new URLSearchParams({token:'<%=token%>',op});
- if(save){
-  if(stale||busy||!$('min').reportValidity()||!$('sec').reportValidity())return;
-  const c=JSON.parse(original);c.Minutes=+$('min').value;c.Interval=+$('sec').value;
-  const direct=[],missing=[];c.BackupRoutes=Object.create(null);c.SelectedRoutes=Object.create(null);c.Domains=Object.create(null);
-  for(const k of ['Exclude','PausedRoutes']){c[k]=Object.assign({},c[k]);for(const s of Object.keys(c[k]))if(!panels.has(s))delete c[k][s]}
-  for(const [s,p] of panels){
-   const domains=p.t.value.split(/\s+/).filter(Boolean),chosen=p.boxes.filter(x=>x.b.checked&&!x.n.Backup).map(x=>x.n.Route);
-   const backup=p.boxes.filter(x=>x.b.checked&&x.n.Backup).map(x=>x.n.Route);
-   const prior=p.prior&&config.SelectedRoutes?.[p.prior];
-   if(p.prior){
-    const lost=(ids,role)=>list(ids).filter(id=>!p.boxes.some(x=>!!x.n.Backup===role&&x.n.Route===id)).length;
-    const mainLost=lost(prior,false),backupLost=lost(config.BackupRoutes?.[p.prior],true);
-    if(mainLost||backupLost)missing.push({s,mainLost,backupLost})
-   }
-   if(!chosen.length&&backup.length&&!(Array.isArray(prior)&&prior.length===0&&list(config.BackupRoutes?.[p.prior]).length))direct.push(s);
-   c.BackupRoutes[s]=backup;
-   if((!chosen.length&&!backup.length)||!domains.length){select(s,true);msg.textContent=s+' 至少需要一个节点和一个域名';return}
-   c.Domains[s]=domains;c.SelectedRoutes[s]=chosen;
-  }
-  const warnings=[];
-  if(missing.length)warnings.push('以下规则原先勾选的节点当前缺失。继续保存将移除这些选择，节点恢复后也不会自动勾选。\\n'+
-   missing.map(x=>x.s+' · 缺失主节点 '+x.mainLost+' 个，备用节点 '+x.backupLost+' 个').join('\\n'));
-  if(direct.length)warnings.push('以下规则将仅使用备用节点，所有新会话都将消耗备用额度。\\n'+direct.join('、'));
-  if(warnings.length&&!confirm(warnings.join('\\n\\n')+'\\n\\n确认保存吗？')){
-   select(direct[0]||missing[0].s,true);msg.textContent='已取消，规则尚未保存';return
-  }
-  b.set('schema','2');b.set('config',JSON.stringify(c));b.set('base',original);b.set('layout',layout);
-  busy=true;version++;lock()
- }
- msg.textContent='正在提交…';
+ if(save&&(stale||busy||!$('min').reportValidity()||!$('sec').reportValidity()||!$('link').reportValidity()))return;
+ let submitted=false;
  try{
+  if(save){
+   const c=JSON.parse(original);c.Minutes=+$('min').value;c.Interval=+$('sec').value;
+   c.ProtectDefault=$('protect').checked;c.Affinity=Object.create(null);
+   const direct=[],missing=[];c.BackupRoutes=Object.create(null);c.SelectedRoutes=Object.create(null);c.Domains=Object.create(null);
+   for(const k of ['Exclude','PausedRoutes']){c[k]=Object.assign({},c[k]);for(const s of Object.keys(c[k]))if(!panels.has(s))delete c[k][s]}
+   for(const [s,p] of panels){
+    const group=p.affinity.value;
+    if(group&&!validName(group)){
+     select(s);p.affinity.focus();
+     msg.textContent='「'+s+'」会话组名称无效。用中英文或数字开头，可含空格、下划线、点和短横线，末尾不能有空格，最多 32 个字符。';return
+    }
+    if(group)c.Affinity[s]=group;
+    const routes=role=>[...new Set(p.boxes.filter(x=>x.b.checked&&!!x.n.Backup===role).map(x=>x.n.Route))];
+    const domains=domainsOf(p),chosen=routes(false),backup=routes(true);
+    const prior=p.prior&&config.SelectedRoutes?.[p.prior];
+    if(p.prior){
+     const lost=(ids,role)=>list(ids).filter(id=>!p.boxes.some(x=>!!x.n.Backup===role&&x.n.Route===id)).length;
+     const mainLost=lost(prior,false),backupLost=lost(config.BackupRoutes?.[p.prior],true);
+     if(mainLost||backupLost)missing.push({s,mainLost,backupLost})
+    }
+    if(!chosen.length&&backup.length&&!(Array.isArray(prior)&&prior.length===0&&list(config.BackupRoutes?.[p.prior]).length))direct.push(s);
+    c.BackupRoutes[s]=backup;
+    if((!chosen.length&&!backup.length)||!domains.length){select(s,true);msg.textContent=s+' 至少需要一个节点和一个域名';return}
+    c.Domains[s]=domains;c.SelectedRoutes[s]=chosen;
+   }
+   if(!readLinks(c,msg))return;
+   busy=true;version++;lock();
+   const warnings=[];
+   if(c.ProtectDefault!==!!config.ProtectDefault)warnings.push((c.ProtectDefault?'将开启':'将关闭')+'「禁止普通代理使用备用节点」。'+impact(c.ProtectDefault)+'服务已选的备用节点不受影响。');
+   if(missing.length)warnings.push('以下规则原先勾选的节点当前缺失。继续保存将移除这些选择，节点恢复后也不会自动勾选。\n'+
+    missing.map(x=>x.s+' · 缺失主节点 '+x.mainLost+' 个，备用节点 '+x.backupLost+' 个').join('\n'));
+   if(direct.length)warnings.push('以下规则将仅使用备用节点，所有新会话都将消耗备用额度。\n'+direct.join('、'));
+   let firstRisk;
+   for(const [s,p] of panels){
+    if(p.prior&&same(c.Domains[s],config.Domains[p.prior]))continue;
+    msg.textContent='正在检查「'+s+'」的域名…';
+    const rows=await preview(p,c.Domains[s]);
+    if(!rows){select(s,true);msg.textContent='「'+s+'」'+p.feedback.textContent+'，未保存';return}
+    const risks=rows.filter(a=>issues(a,false).length);
+    if(risks.length){
+     firstRisk=firstRisk||s;
+     const lines=risks.slice(0,4).map(a=>a.Domain+' · '+issues(a,false).join('、'));
+     if(risks.length>4)lines.push('共 '+risks.length+' 个域名，请展开预检结果查看。');
+     warnings.push('「'+s+'」以下域名可能无法按所选节点转发。\n'+lines.join('\n'))
+    }
+   }
+   if(warnings.length&&!confirm(warnings.join('\n\n')+'\n\n确认保存吗？')){
+    const focus=direct[0]||missing[0]?.s||firstRisk;
+    if(focus)select(focus,true);
+    msg.textContent='已取消，规则尚未保存';return
+   }
+   b.set('schema','5');b.set('config',JSON.stringify(c));b.set('base',original);b.set('layout',layout)
+  }
+  msg.textContent='正在提交…';submitted=true;
   const r=await fetch(base+'submit',{method:'POST',body:b});
   msg.textContent=(await r.text()).slice(0,100)||'操作失败';
   if(save&&r.ok&&msg.textContent.startsWith('已保存'))await refresh(b.get('config'))
- }catch(e){msg.textContent='提交结果未知，请刷新核对'}
+ }catch(e){msg.textContent=submitted?'提交结果未知，请刷新核对':'检查失败，未保存，请重试'}
  finally{if(save){busy=false;lock()}}
 }
 $('save').onclick=()=>send('save');$('test').onclick=()=>send('check');refresh();setInterval(()=>refresh(),5000)
