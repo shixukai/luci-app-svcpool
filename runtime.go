@@ -215,12 +215,20 @@ func setHealth(status map[string]string, source string, now int64) {
 				c.Score = 0
 				if next != "UP" {
 					c.revision++
+					if c.Phase == "recovering" {
+						c.OK = 0
+					}
 					continue
 				}
 				if prev == "" {
 					continue
 				}
-				// Do not clear a service-specific exclusion on base recovery.
+				// A flapping upstream cannot shorten the service recovery interval.
+				switch c.Phase {
+				case "offline", "region", "recovering":
+					c.OK = 0
+					continue
+				}
 				if c.Up {
 					c.Up = false
 					c.Phase = "warmup"

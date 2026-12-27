@@ -9,9 +9,15 @@ local fs=require "nixio.fs"
 local http=require "luci.http"
 local json=require "luci.jsonc"
 local dir="/tmp/svcpool/"
+local versions="/etc/svcpool/versions/"
+local results={
+ rolled="上次变更未通过加载检查，已自动恢复上一版",
+ external="配置已被其他操作修改，未自动覆盖",
+ upstream="上游配置暂不可用，保留当前配置，加载状态待验证"
+}
 function state()
  http.prepare_content("application/json")
- http.write(json.stringify({saved=fs.readfile("/etc/svcpool/config.json"),mode=fs.readfile(dir.."mode") or "offline",data=json.parse(fs.readfile(dir.."status") or "{}")}))
+ http.write(json.stringify({pending=fs.access(versions.."pending") and true or false,rollback=results[fs.readfile(versions.."result") or ""] or "",saved=fs.readfile("/etc/svcpool/config.json"),mode=fs.readfile(dir.."mode") or "offline",data=json.parse(fs.readfile(dir.."status") or "{}")}))
 end
 function submit()
  local op=http.formvalue("op")
@@ -39,40 +45,39 @@ function submit()
   return
  elseif op=="check" then
   result=fs.writefile(dir.."test","1") and "已请求检测，请等待当前轮次结束" or "请求失败"
- elseif op=="save" then
-  local body=http.formvalue("config") or ""
-  local payload=json.parse(body)
-  if http.formvalue("schema")~="5" or type(payload)~="table" or
+ elseif op=="versions" then
+  http.prepare_content("application/json")
+  local ok,raw=pcall(require("luci.sys").exec,"/etc/svcpool/pool --versions")
+  http.write(ok and raw and #raw>0 and raw or json.stringify({error="无法读取配置版本"}))
+  return
+ elseif op=="save" or op=="restore" then
+  local base=http.formvalue("base")
+  local layout=http.formvalue("layout")
+  local id=op=="restore" and http.formvalue("id") or ""
+  local body=op=="save" and http.formvalue("config") or ""
+  local payload=op=="save" and type(body)=="string" and #body<60000 and json.parse(body)
+  if http.formvalue("schema")~="6" or type(base)~="string" or #base>60000 or
+     type(layout)~="string" or #layout>8000 or
+     (op=="restore" and (type(id)~="string" or #id~=19 or not id:match("^%d+$"))) or
+     (op=="save" and (type(payload)~="table" or type(payload.Budgets)~="table" or
      type(payload.Related)~="table" or type(payload.Triggers)~="table" or
      type(payload.DirectLinks)~="table" or type(payload.LinkSeconds)~="number" or
-     type(payload.Affinity)~="table" or type(payload.ProtectDefault)~="boolean" or type(payload.SelectedRoutes)~="table" or type(payload.BackupRoutes)~="table" then
-   http.prepare_content("text/plain")
-   http.write("请刷新页面后再保存，以免覆盖已选节点和关联规则")
-   return
-  end
-  local path="/etc/svcpool/new."..nixio.getpid()
-  local f=nixio.open(path,nixio.open_flags("wronly","creat","excl"),"600")
-  if f then
-   f:writeall(body)
-   f:close()
-   result="规则不合法，请检查域名格式、跨规则重复、关联域名、会话组、时间范围和节点"
-   if #body<60000 and require("luci.sys").call("/etc/svcpool/pool "..require("luci.util").shellquote(path))==0 then
-    local file="/etc/svcpool/config.json"
-    local layout=http.formvalue("layout") or ""
-    local lock=dir.."save.lock"
-    if not fs.mkdir(lock) then result="正在保存，请稍后重试"
-    else
-     local ok=pcall(function()
-      local quote=require("luci.util").shellquote
-      if http.formvalue("base")~=fs.readfile(file) then result="规则已变化，请刷新后再保存"
-      elseif #layout>8000 or require("luci.sys").call("/etc/svcpool/pool --check-layout "..quote(path).." "..quote(layout))~=0 then result="节点已变化，请刷新后重新选择"
-      elseif fs.copy(file,file..".last") and fs.rename(path,file) then result="已保存，代理规则约 10 秒生效，直连规则每 30 秒检查并解析地址" else result="写入失败" end
-     end)
-     fs.rmdir(lock)
-     if not ok then result="保存失败，请刷新重试" end
+     type(payload.Affinity)~="table" or type(payload.ProtectDefault)~="boolean" or
+     type(payload.SelectedRoutes)~="table" or type(payload.BackupRoutes)~="table")) then
+   result="请刷新页面后再操作，以免覆盖节点、预算和关联规则"
+  else
+   local path=dir.."version."..nixio.getpid()
+   local f=nixio.open(path,nixio.open_flags("wronly","creat","excl"),"600")
+   result="版本操作失败，请刷新后核对"
+   if f then
+    local ok=f:writeall(json.stringify({Base=base,Layout=layout,ID=id,Config=body}))
+    f:close()
+    if ok then
+     local success,raw=pcall(require("luci.sys").exec,"/etc/svcpool/pool --version-apply "..require("luci.util").shellquote(path))
+     if success and raw and #raw>0 then result=raw end
     end
+    fs.unlink(path)
    end
-   fs.unlink(path)
   end
  end
  http.prepare_content("text/plain")

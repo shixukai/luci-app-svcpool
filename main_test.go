@@ -305,3 +305,22 @@ func testXRelay(t *testing.T, mode string) {
 		proxy.Close()
 	}
 }
+
+func TestMissingIPv6Mapping(t *testing.T) {
+	prior, misses := six, sixMisses
+	defer func() { six, sixMisses = prior, misses }()
+	updateSix(map[string]bool{"a.example": true})
+	updateSix(nil)
+	updateSix(nil)
+	if !six["a.example"] {
+		t.Fatal("lost mapping during replacement")
+	}
+	updateSix(nil)
+	if len(six) > 0 {
+		t.Fatal("kept stale mapping")
+	}
+	updateSix(map[string]bool{"b.example": true})
+	if six["a.example"] || !six["b.example"] || sixMisses != 0 {
+		t.Fatal("bad recovery")
+	}
+}

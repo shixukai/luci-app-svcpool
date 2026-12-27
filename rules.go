@@ -150,6 +150,13 @@ func validLayout(c Config, list []Node, layout string) bool {
 	if len(list) == 0 || c.SelectedRoutes == nil || c.BackupRoutes == nil || strings.Join(parts, ",") != layout {
 		return false
 	}
+	for _, b := range c.Budgets {
+		for _, id := range b.Routes {
+			if _, ok := ids[id]; !ok {
+				return false
+			}
+		}
+	}
 	for backup, group := range map[bool]map[string][]string{false: c.SelectedRoutes, true: c.BackupRoutes} {
 		for _, routes := range group {
 			for _, id := range routes {

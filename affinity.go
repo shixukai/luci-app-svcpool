@@ -54,7 +54,7 @@ func updateNeighbours(nb map[string]string) {
 }
 
 func usable(s string, n Node, backup bool) bool {
-	if n.Backup != backup || !baseReady(n) || paused(state.Config, s, n) || regionVeto(s, n) {
+	if state.blockedRoutes[n.Route] || n.Backup != backup || !baseReady(n) || paused(state.Config, s, n) || regionVeto(s, n) {
 		return false
 	}
 	c := state.Checks[s+"/"+n.Name]

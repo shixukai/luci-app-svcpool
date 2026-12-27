@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,14 +28,29 @@ type savedPin struct {
 	Until                  int64
 }
 type sessionFile struct {
-	Visits  map[string]visit
-	Version int
-	At      int64
-	Entries []savedPin
-	Idle    int64
+	VisitPolicy string `json:",omitempty"`
+	Visits      map[string]visit
+	Version     int
+	At          int64
+	Entries     []savedPin
+	Idle        int64
 }
 
 var snapshotMu sync.Mutex
+
+// Match the fields that invalidate visits in applyConfig. Older snapshots
+// have no fingerprint and can still restore ordinary session bindings.
+func visitPolicy(c Config) string {
+	b, err := json.Marshal(struct {
+		Related, Triggers map[string][]string
+		LinkSeconds       int
+	}{c.Related, c.Triggers, c.LinkSeconds})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
 
 func captureSessions(now int64) sessionFile {
 	out := sessionFile{Version: 1, At: now, Entries: []savedPin{}, Idle: int64(state.Config.Minutes) * 60}
@@ -60,6 +77,7 @@ func captureSessions(now int64) sessionFile {
 		out.Entries = append(out.Entries, savedPin{d, s, n.Route, n.Backup, p.Until})
 		if v, ok := state.visits[key]; ok && v.Route == n.Route {
 			if out.Visits == nil {
+				out.VisitPolicy = visitPolicy(state.Config)
 				out.Visits = map[string]visit{}
 			}
 			out.Visits[key] = v
@@ -99,6 +117,7 @@ func restoreSessions(path string, now int64) {
 		}
 		routes[n.Route] = n
 	}
+	restoreVisits := saved.VisitPolicy != "" && saved.VisitPolicy == visitPolicy(state.Config)
 	seen := map[string]bool{}
 	for _, e := range saved.Entries {
 		n, ok := routes[e.Route]
@@ -131,7 +150,7 @@ func restoreSessions(path string, now int64) {
 		}
 		seen[k] = true
 		pins[k] = Pin{n.Name, until}
-		if v, ok := saved.Visits[k]; ok && v.At <= saved.At && v.Route == n.Route && freshVisit(e.Service, v, now) {
+		if v, ok := saved.Visits[k]; restoreVisits && ok && v.At <= saved.At && v.Route == n.Route && freshVisit(e.Service, v, now) {
 			if state.visits == nil {
 				state.visits = map[string]visit{}
 			}
@@ -193,6 +212,8 @@ func onShutdown() {
 	go func() {
 		<-sig
 		flushSessions(snapshotPath, true)
+		saveMeter(meterPath)
+		stopTelemetry()
 		os.Exit(0)
 	}()
 }

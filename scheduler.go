@@ -185,6 +185,7 @@ func finish(w task, r observation, now int64) {
 	if c != nil && c.revision != w.revision && !r.region {
 		return
 	}
+	telemetryProbe(w.service, w.node, r)
 	observe(w.service, w.node.Name, r, now)
 	if w.service == "HTTPS" {
 		syncCustom()

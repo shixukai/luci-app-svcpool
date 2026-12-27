@@ -307,3 +307,66 @@ func TestReorderAfterDownNeedsServiceProbe(t *testing.T) {
 		t.Fatal("incorrect service readiness after remap")
 	}
 }
+
+func TestRestartVetoByRoute(t *testing.T) {
+	for _, scenario := range []string{"move", "weight", "stale"} {
+		t.Run(scenario, func(t *testing.T) {
+			list, st := snapshot(t)
+			now := time.Now().Unix()
+			st[list[0].Name] = "MAINT"
+			state.Last = now
+			prev := state
+			next := slices.Clone(list)
+			switch scenario {
+			case "move":
+				next[0].Name, next[1].Name = next[1].Name, next[0].Name
+				next[0].Port, next[1].Port = next[1].Port, next[0].Port
+			case "weight":
+				next[0].Weight++
+			case "stale":
+				prev.Last = now - 31
+			}
+			state = State{Config: prev.Config, Nodes: next, Checks: map[string]*Cell{}}
+			loadHealth(prev, now)
+			setHealth(nil, "unavailable", now)
+			if baseReady(next[0]) || !baseReady(next[1]) {
+				t.Fatal("maintenance did not follow its route")
+			}
+			st[list[0].Name] = "UP"
+			setHealth(st, "live", now)
+			if !baseReady(next[0]) {
+				t.Fatal("live clearance lost")
+			}
+		})
+	}
+}
+
+func TestRecoveryDeadlineAfterHABounce(t *testing.T) {
+	for _, phase := range []string{"offline", "region", "recovering"} {
+		t.Run(phase, func(t *testing.T) {
+			list, up := snapshot(t)
+			now := time.Now().Unix()
+			key := "X/" + list[0].Name
+			c := &Cell{Phase: phase, At: now, Next: now + recoveryDelay}
+			if phase == "recovering" {
+				c.OK = 2
+			}
+			state.Checks[key] = c
+			down := make(map[string]string)
+			for k, v := range up {
+				down[k] = v
+			}
+			down[list[0].Name] = "DOWN"
+			setHealth(down, "live", now+1)
+			setHealth(up, "live", now+4)
+			due(now+5, true, map[string]task{})
+			if c.Next != now+recoveryDelay || c.OK != 0 {
+				t.Fatalf("recovery deadline offset %d, successes %d", c.Next-now, c.OK)
+			}
+			observe("X", list[0].Name, pass("ok"), now+recoveryDelay)
+			if c.Up || c.OK != 1 {
+				t.Fatal("recovered before three fresh successes")
+			}
+		})
+	}
+}

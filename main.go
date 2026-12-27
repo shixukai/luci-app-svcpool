@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -28,6 +29,7 @@ const cfg = "/etc/svcpool/config.json"
 const ha = "/tmp/etc/passwall/haproxy/config.cfg"
 
 type Config struct {
+	Budgets                        []Budget
 	Related, Triggers, DirectLinks map[string][]string
 	LinkSeconds                    int
 	ProtectDefault                 bool
@@ -73,6 +75,12 @@ type Pin struct {
 	Until int64
 }
 type State struct {
+	Usage                               []Usage
+	RouteMiB                            map[string]float64
+	MeterError                          bool
+	blockedRoutes                       map[string]bool
+	recentExits                         map[string]exitRecord
+	Telemetry                           *Telemetry
 	LinkHits, LinkConflicts, LinkMisses int64
 	visits                              map[string]visit
 	Regions                             map[string]*Region
@@ -118,7 +126,7 @@ func readConfig(path string) (c Config, err error) {
 	if c.Minutes < 1 || c.Minutes > 1440 || c.Interval < 120 || c.Interval > 3600 || len(c.Domains) == 0 {
 		return c, bad
 	}
-	if !validRules(c) {
+	if !validRules(c) || !validBudgets(c.Budgets) {
 		return c, bad
 	}
 	for s, l := range c.PausedRoutes {
@@ -222,6 +230,7 @@ func applyConfig(conf Config) {
 		state.visits = nil
 	}
 	state.Config = conf
+	refreshUsage(time.Now())
 	reconcileRegions()
 	syncCustom()
 }
@@ -400,6 +409,7 @@ func handle(c *net.TCPConn, v6 bool) {
 	if helper {
 		out = tunnel(routed.Port, host)
 		mu.Lock()
+		telemetryDial(s, routed.Route, out != nil)
 		ok, ordinary := recheckLink(s, host, addr, time.Now().Unix(), routed, cell)
 		if ordinary {
 			via6 = six[host]
@@ -437,6 +447,7 @@ func handle(c *net.TCPConn, v6 bool) {
 			out = tunnel(n.Port, host)
 			if out != nil {
 				mu.Lock()
+				telemetryDial(s, n.Route, true)
 				current := serviceFor(host, state.Config) == s && currentTunnel(s, addr, n, x, skip)
 				mu.Unlock()
 				if !current {
@@ -451,6 +462,7 @@ func handle(c *net.TCPConn, v6 bool) {
 			}
 			skip[n.Name] = true
 			mu.Lock()
+			telemetryDial(s, n.Route, false)
 			if slices.Contains(state.Nodes, n) && state.Checks[s+"/"+n.Name] == x && !paused(state.Config, s, n) {
 				if urls[s] == nil {
 					if h := state.Checks["HTTPS/"+n.Name]; h != nil {
@@ -471,8 +483,15 @@ func handle(c *net.TCPConn, v6 bool) {
 		return
 	}
 	defer out.Close()
+	liveRoute := ""
 	if cell != nil {
 		mu.Lock()
+		for _, budget := range state.Config.Budgets {
+			if slices.Contains(budget.Routes, routed.Route) {
+				liveRoute = routed.Route
+				break
+			}
+		}
 		cell.Active++
 		cell.Count++
 		mu.Unlock()
@@ -483,9 +502,13 @@ func handle(c *net.TCPConn, v6 bool) {
 	}
 	if cell != nil {
 		mu.Lock()
+		if liveRoute != "" {
+			meter.add(liveRoute, int64(len(b)), time.Now().Unix())
+		}
 		if helper {
 			state.LinkHits++
 		} else if state.Checks[s+"/"+routed.Name] == cell && serviceFor(host, state.Config) == s {
+			trackExit(s, addr, routed, time.Now().Unix())
 			recordVisit(s, addr, host, routed, time.Now().Unix())
 			if state.LastRoute == nil {
 				state.LastRoute = map[string]lastRoute{}
@@ -495,31 +518,50 @@ func handle(c *net.TCPConn, v6 bool) {
 		mu.Unlock()
 	}
 	done := make(chan int64, 1)
-	go func() { n, _ := io.Copy(out, c); out.(*net.TCPConn).CloseWrite(); done <- n }()
-	down, _ := io.Copy(c, out)
+	go func() { n, _ := relayBytes(out, c, liveRoute); out.(*net.TCPConn).CloseWrite(); done <- n }()
+	down, _ := relayBytes(c, out, liveRoute)
 	c.Close()
 	out.Close()
 	up := <-done
 	if cell != nil {
 		mu.Lock()
 		cell.Bytes += down + up + int64(len(b))
+		if liveRoute == "" {
+			meter.add(routed.Route, down+up+int64(len(b)), time.Now().Unix())
+		}
 		mu.Unlock()
 	}
 }
+
+var listening6 atomic.Bool
+
 func listen(v6 bool) {
 	network := "tcp4"
 	if v6 {
 		network = "tcp6"
 	}
 	l, e := net.Listen(network, ":17645")
-	if e != nil {
+	if v6 {
+		for e != nil {
+			time.Sleep(5 * time.Second)
+			l, e = net.Listen(network, ":17645")
+		}
+		listening6.Store(true)
+	} else if e != nil {
 		panic(e)
 	}
+	var delay time.Duration
 	for {
 		c, e := l.Accept()
 		if e != nil {
+			if errors.Is(e, syscall.EMFILE) || errors.Is(e, syscall.ENFILE) || errors.Is(e, syscall.ENOBUFS) || errors.Is(e, syscall.ENOMEM) || errors.Is(e, syscall.ECONNABORTED) {
+				delay = min(time.Second, max(10*time.Millisecond, delay*2))
+				time.Sleep(delay)
+				continue
+			}
 			panic(e)
 		}
+		delay = 0
 		go handle(c.(*net.TCPConn), v6)
 	}
 }
@@ -527,19 +569,42 @@ func listen(v6 bool) {
 // Preserve recent health when the plugin is reloaded. Never match on M numbers alone.
 func loadHealth(prev State, now int64) {
 	restoreRegions(prev, now)
-	if len(prev.Nodes) == 0 || prev.Last > now || now-prev.Last > 30 || prev.Error != "" {
+	if len(prev.Nodes) == 0 || prev.Last <= 0 || prev.Last > now {
 		return
 	}
+	// A last known veto remains until HA reports a live clearance. Never
+	// transfer it by slot alone when PassWall has reordered the pool.
 	for _, n := range state.Nodes {
-		if !slices.Contains(prev.Nodes, n) {
-			continue
+		exact := slices.Contains(prev.Nodes, n)
+		oldName := n.Name
+		if !exact {
+			if !routeRE.MatchString(n.Route) {
+				continue
+			}
+			oldName = ""
+			for _, old := range prev.Nodes {
+				if old.Route == n.Route && old.Backup == n.Backup {
+					if oldName != "" {
+						oldName = ""
+						break
+					}
+					oldName = old.Name
+				}
+			}
+			if oldName == "" || slices.ContainsFunc(state.Nodes, func(other Node) bool {
+				return other.Name != n.Name && other.Route == n.Route && other.Backup == n.Backup
+			}) {
+				continue
+			}
 		}
-		// A restart must not turn a maintenance veto into a fresh success.
-		if v := prev.HAStatus[n.Name]; v != "" && v != "UP" {
+		if v := prev.HAStatus[oldName]; v != "" && v != "UP" {
 			if state.HAStatus == nil {
 				state.HAStatus = map[string]string{}
 			}
 			state.HAStatus[n.Name] = v
+		}
+		if !exact || now-prev.Last > 30 || prev.Error != "" {
+			continue
 		}
 		for svc := range urls {
 			if !probeEnabled(state.Config, svc, n) {
@@ -635,6 +700,22 @@ func applyNodes(list []Node) {
 	}
 }
 
+var sixMisses int
+
+func updateSix(next map[string]bool) {
+	if len(next) > 0 {
+		six = next
+		sixMisses = 0
+		return
+	}
+	if sixMisses < 3 {
+		sixMisses++
+	}
+	if sixMisses == 3 {
+		six = nil
+	}
+}
+
 func refresh() {
 	list := nodes(ha)
 	conf, e := readConfig(cfg)
@@ -654,20 +735,24 @@ func refresh() {
 		}
 	}
 	b, _ := os.ReadFile("/etc/pw-login6/config.json")
-	json.Unmarshal(b, &v)
+	parseErr := json.Unmarshal(b, &v)
+	nextSix := map[string]bool{}
+	if parseErr == nil {
+		for _, r := range v.Route.Rules {
+			if h := auditHost(r.Override_address); h != "" {
+				nextSix[h] = true
+			}
+		}
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if neighErr == nil {
 		updateNeighbours(nb)
 	}
-	six = map[string]bool{}
-	for _, r := range v.Route.Rules {
-		if r.Override_address != "" {
-			six[r.Override_address] = true
-		}
-	}
+	// Keep the last usable IPv6 mapping through transient file replacement.
+	updateSix(nextSix)
 	state.Error = ""
-	if e != nil || len(list) == 0 || len(six) == 0 {
+	if e != nil || len(list) == 0 {
 		state.Error = "配置或上游缺失"
 		return
 	}
@@ -679,6 +764,18 @@ func refresh() {
 	}
 }
 func main() {
+	if handled, code := versionCLI(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--check-dns-tcp" {
+		if auditHost(os.Args[2]) == "" || net.ParseIP(os.Args[2]) != nil {
+			os.Exit(2)
+		}
+		if !checkTCPResolver(os.Args[2]) {
+			os.Exit(3)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--direct-links" {
 		c, e := readConfig(cfg)
 		if e != nil {
@@ -717,6 +814,7 @@ func main() {
 		return
 	}
 	os.MkdirAll(dir, 0700)
+	meter.load(meterPath)
 	refresh()
 	if state.Error != "" {
 		panic(state.Error)
@@ -731,6 +829,7 @@ func main() {
 	var guard defaultGuard
 	syncRuntime(&guard, true)
 	restoreSessions(snapshotPath, time.Now().Unix())
+	startTelemetry()
 	onShutdown()
 	go listen(false)
 	go listen(true)
@@ -753,17 +852,31 @@ func main() {
 		mu.Lock()
 		state.Last = time.Now().Unix()
 		state.Pins = len(pins)
+		refreshUsage(time.Now())
 		state.Eligible = currentChoices()
+		state.Telemetry = telemetrySnapshot()
+		urgent := meter.urgent && !meter.Failed && !meter.Skew
 		b, _ := json.Marshal(state)
 		ready := readyForTraffic()
+		ready6 := len(six) > 0 && listening6.Load()
 		mu.Unlock()
 		if os.WriteFile(dir+"next", b, 0600) == nil {
 			os.Rename(dir+"next", dir+"status")
 		}
+		// The watcher must never observe a truncated heartbeat during renewal.
 		if ready {
-			os.WriteFile(dir+"ready", []byte(strconv.FormatInt(time.Now().Unix(), 10)), 0600)
+			stamp := strconv.FormatInt(time.Now().Unix(), 10)
+			if !ready6 {
+				stamp += " ipv4"
+			}
+			if os.WriteFile(dir+"ready.next", []byte(stamp), 0600) == nil {
+				os.Rename(dir+"ready.next", dir+"ready")
+			}
 		} else {
 			os.Remove(dir + "ready")
+		}
+		if i%100 == 0 || urgent {
+			saveMeter(meterPath)
 		}
 		time.Sleep(3 * time.Second)
 	}

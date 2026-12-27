@@ -3,21 +3,28 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
 const maxSample = 32768
 
 type observation struct {
-	ok, region bool
-	result     string
+	ok, region      bool
+	result          string
+	reason          string
+	timeout         bool
+	tlsMS, tlsCount int64
 }
 
 func fail(text string) observation { return observation{result: text} }
@@ -31,11 +38,44 @@ func probeTransport(n Node) *http.Transport {
 		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second, MaxResponseHeaderBytes: 65536,
 	}
 }
-func probe(service string, n Node) observation {
+func probeFailure(msg string, err error, timedOut bool) observation {
+	r := fail(msg)
+	r.reason = "network"
+	var dns *net.DNSError
+	var op *net.OpError
+	var timeout net.Error
+	r.timeout = timedOut || (errors.As(err, &timeout) && timeout.Timeout())
+	if errors.As(err, &dns) {
+		r.reason = "dns"
+	} else if errors.As(err, &op) && (op.Op == "socks connect" || op.Op == "proxyconnect" || op.Op == "dial") {
+		r.reason = "proxy"
+	}
+	return r
+}
+func probe(service string, n Node) (out observation) {
+	var traceMu sync.Mutex
+	var started time.Time
+	var elapsed time.Duration
+	var completed int64
+	trace := &httptrace.ClientTrace{
+		TLSHandshakeStart: func() { traceMu.Lock(); started = time.Now(); traceMu.Unlock() },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			traceMu.Lock()
+			defer traceMu.Unlock()
+			if err == nil && !started.IsZero() {
+				elapsed += time.Since(started)
+				completed++
+			}
+			started = time.Time{}
+		},
+	}
+	defer func() { traceMu.Lock(); out.tlsMS, out.tlsCount = elapsed.Milliseconds(), completed; traceMu.Unlock() }()
+
 	tr := probeTransport(n)
 	defer tr.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	ctx = httptrace.WithClientTrace(ctx, trace)
 	for index, host := range urls[service] {
 		var body io.Reader
 		method := "GET"
@@ -54,14 +94,14 @@ func probe(service string, n Node) observation {
 		res, err := tr.RoundTrip(req)
 		if err != nil {
 			if e, ok := err.(net.Error); ctx.Err() != nil || ok && e.Timeout() {
-				return fail("连接超时")
+				return probeFailure("连接超时", err, true)
 			}
-			return fail("代理或 TLS 连接失败")
+			return probeFailure("代理或 TLS 连接失败", err, false)
 		}
 		sample, e := io.ReadAll(io.LimitReader(res.Body, maxSample))
 		res.Body.Close()
 		if e != nil {
-			return fail("响应未读完")
+			return probeFailure("响应未读完", e, ctx.Err() != nil)
 		}
 		a := classify(service, index, res.StatusCode, res.Header.Get("Location"), sample)
 		if !a.ok || index == len(urls[service])-1 {

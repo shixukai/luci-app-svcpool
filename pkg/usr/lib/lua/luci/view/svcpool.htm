@@ -20,7 +20,7 @@
 #svdefault{border-top:1px solid #8293ab44;padding-top:12px}
 #svdefault label,#svprotect{cursor:pointer}
 #svdefault small{display:block;margin:4px 0}
-#svedit .caution,#svmatrix .caution,#svinfo .caution{color:#b35b0a}
+#svedit .caution,#svmatrix .caution,#svinfo .caution,#svinfo.caution,#svops .caution,#svversions .caution{color:#b35b0a}
 #svmatrix .route{font-size:13px;width:14em;margin-top:4px}
 #svmatrix .route span,#svmatrix .region{display:block}
 #svmatrix .region,#svrules .region{overflow-wrap:anywhere}
@@ -42,12 +42,49 @@
 #svmatrix td,#svmatrix th{text-align:left;padding:10px;border-bottom:1px solid #8293ab44}
 #svmatrix td:not(:first-child),#svmatrix th:not(:first-child){min-width:9.5em}
 #svmatrix td:first-child,#svmatrix th:first-child{position:sticky;left:0;background:Canvas;color:CanvasText}
+#svops,#svversions{margin:12px 0;line-height:1.6;overflow-wrap:anywhere}
+#svops:empty,#svusage:empty{display:none}
+#svops section,#svversions,#svbudgetPanel{border-top:1px solid #8293ab55;padding:10px 0}
+#svops summary,#svbudgetPanel summary,#svversions summary{cursor:pointer;font-weight:600}
+#svops ul,#svversions ul{margin:4px 0 4px 18px}
+#svops .line,#svversions article,#svbudgets .line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin:6px 0}
+#svops .scroller,#svchanges{max-height:20em;overflow:auto}
+#svops table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#svops th,#svops td{padding:6px 10px;text-align:left;border-bottom:1px solid #8293ab44;white-space:nowrap}
+#svops th{position:sticky;top:0;background:Canvas;color:CanvasText}
+#svops details details{margin-top:8px}
+#svops progress{max-width:100%;width:10em;accent-color:#24765a}
+#svops .caution progress{accent-color:#c46712}
+#svbudgets fieldset{margin:10px 0;padding:12px;border:1px solid #8293ab55;min-width:0}
+#svbudgets label{margin:0;cursor:pointer}
+#svbudgets input[type=number],#svbudgets input[type=text]{display:block;box-sizing:border-box;width:10em;max-width:100%;margin-top:3px}
+#svbudgets input[type=text]{width:14em}
+#svbudgets button,#svversions button{margin-left:auto}
+#svversions article{padding:8px 0;border-bottom:1px solid #8293ab44}
+#svversions button{cursor:pointer}
+#svversionMsg{display:block;margin:6px 0}
 @media(max-width:600px){
  #svedit{padding:10px}
  #svmatrix .route{width:8em}
  #svmatrix td:first-child,#svmatrix th:first-child{max-width:8em;overflow-wrap:anywhere}
 }
 </style>
+<p id="svverification" role="status" hidden></p>
+<div id="svops"><section id="svmonitor" hidden>
+<details>
+<summary>运行监控与故障记录</summary>
+<div class="line">
+<label>统计周期 <select id="svwindow"><option value="24h">近 24 小时</option><option value="7d">近 7 天</option><option value="30d">近 30 天</option></select></label>
+<label>查看 <select id="svgroup"><option value="Services">服务</option><option value="Nodes">节点</option><option value="Interfaces">网络接口</option></select></label>
+<small id="svhealthSummary"></small>
+</div>
+<p id="svinsights" hidden></p>
+<div id="svstats" class="scroller"></div>
+<small>可分配比例按约 30 秒一次的采样计算。括号内为成功次数与总次数，破折号表示无样本或无记录。时间按浏览器时区显示。</small>
+<details><summary>近 24 小时逐时趋势</summary><div id="svtrend" class="scroller"></div></details>
+<details open><summary>近期出口变化</summary><ul id="svchanges"></ul></details>
+</details>
+</section><section id="svusage"></section></div>
 <div id="svedit">
 <h3>全局域网规则</h3>
 <div id="svtabs"></div>
@@ -63,16 +100,29 @@
 <small id="svimpact"></small>
 <small>服务明确勾选的备用节点仍可使用。已有连接、健康检查和共用端点仍可能消耗备用额度。</small>
 </div>
+<details id="svbudgetPanel">
+<summary>流量预算 · <span id="svbudgetCount">未设置</span></summary>
+<p>同一套餐的节点共用月额度。起始已用量首次设置或修改时计入本期，下期清零。按路由器 UTC 日期重置。用量只包含起始量和升级后插件中继的双向流量，实际扣费以运营商为准。共用端点是否共用套餐请自行核对。默认仅预警，开启保护后，达到额度时暂停向这些节点分配插件新连接，已有连接不受影响，额度用尽本身不会触发备用。</p>
+<div id="svbudgets"></div>
+<button type="button" id="svaddBudget" disabled>＋ 添加套餐</button>
+</details>
 <div id="svoptions"><label>服务域名关联时长（秒） <input type="number" id="svlink" min="10" max="300" required></label><label>会话空闲时间（分钟） <input type="number" id="svmin" min="1" max="1440" required></label><label>正常检测间隔（秒） <input type="number" id="svsec" min="120" max="3600" required></label></div>
 <div id="svactions"><button type="button" id="svsave" disabled>保存全部规则</button><span id="svmsg" role="status"></span></div>
 </div>
+<details id="svversions">
+<summary>配置版本与恢复</summary>
+<p>比较当前已保存的配置与历史版本。恢复会替换当前配置，未保存的修改将丢失。</p>
+<button class="cbi-button" type="button" id="svreloadVersions">刷新版本列表</button>
+<span id="svversionMsg" role="status"></span>
+<div id="svversionList"></div>
+</details>
 <h3>当前运行状态</h3>
 <p>当前可分配节点按生效中的规则显示。新会话按所选可用节点的 PassWall 权重分配。主备同时勾选时，主节点全部不可用才用备用，主节点恢复后新连接回主。无可用节点时暂停新连接。既有连接保持不变。</p>
 <p>服务首次检测失败后 30 秒复检，连续失败 2 次或接口明确提示地区限制时剔除。剔除后每 5 分钟检测，连续成功 3 次后恢复。</p>
 <p id="svregions" hidden>Antigravity 和同组服务仅对已选主节点检测地区，备用节点不做此项检测。Google 条款页显示的匿名访问地区连续 2 次不在公开支持名单内时暂停分配，连续 3 次在名单内后恢复。地区未知不会单独触发备用。登录和对话仍需实测。</p>
 <p>仅检测公开接口，无法验证登录后的账号地区资格或对话能否成功。表格中的 DNS 探测只作诊断，HTTPS 用于自定义规则的可用性判断。</p>
 <div style="overflow:auto"><table class="table" id="svmatrix"></table></div>
-<p>每格列出检测状态、现有连接数 / 累计连接数、已结束连接的双向流量和下次预计检测时间。</p>
+<p>节点本月中继流量自每月 1 日起统计。每格列出检测状态、现有连接数 / 累计连接数、已结束连接的双向流量和下次预计检测时间。</p>
 <button type="button" class="cbi-button cbi-button-action" id="svtest">提前检测在线节点</button> <small>复检和恢复仍按原定时间执行。</small>
 <span id="svprobe" role="status"></span>
 <h3>近期变化（路由器时间）</h3>
@@ -92,7 +142,7 @@ function showImpact(){
 function showRoute(el,d,s,active){
  const last=d.LastRoute?.[s],names=list(d.Eligible?.[s]);
  el.textContent='';
- const current=!active?'原路由运行中':!d.Config.Domains[s]?'规则尚未生效':!d.Eligible?'状态未知':names.join('、')||'暂无可用节点';
+ const current=active===null?'转发状态待确认':!active?'原路由运行中':!d.Config.Domains[s]?'规则尚未生效':!d.Eligible?'状态未知':names.join('、')||'暂无可用节点';
  add(el,'span','当前可分配 · '+current).className=active&&!names.length?'caution':'';
  add(el,'span','最近一次新连接 · '+(last?.Name&&last.At>0?last.Name+' · '+new Date(last.At*1000).toLocaleString('zh-CN',{hour12:false}):'暂无记录'));
 }
@@ -242,8 +292,153 @@ function createPanel(s,domains,nodes){
    }
   }
  }
+const budgets=new Map();
+function budgetCount(){
+ $('budgetCount').textContent=budgets.size?budgets.size+' 个套餐':'未设置';
+ $('addBudget').disabled=busy||!config||budgets.size>=16
+}
+function newBudget(nodes,item){
+ const box=add($('budgets'),'fieldset'),fields={},choices=new Map();
+ const row=add(box,'div');row.className='line';
+ function input(key,title,min,max,value){
+  const field=fields[key]=add(add(row,'label',title),'input');
+  field.type=key==='Name'?'text':'number';field.required=true;
+  if(key!=='Name'){field.min=min;field.max=max}
+  field.value=item?.[key]??value;
+  return field
+ }
+ const name=input('Name','套餐名',0,0,'');
+ input('LimitMiB','月额度（MiB）',1,100000000,'');
+ input('UsedMiB','起始已用（MiB）',0,100000000,0);
+ input('Day','每月重置日（1–28）',1,28,1);
+ input('Warn','预警比例（%）',1,100,80);
+ const routes=add(box,'div','共享节点');routes.className='line';
+ const groups=new Map();
+ for(const n of nodes){
+  if(!groups.has(n.Route))groups.set(n.Route,[]);
+  groups.get(n.Route).push((n.Backup?'备用 ':'')+n.Name)
+ }
+ const selected=list(item?.Routes);
+ let missing=0;
+ for(const key of selected)if(!groups.has(key))groups.set(key,['缺失节点 '+(++missing)]);
+ for(const [key,names] of groups){
+  const label=add(routes,'label'),check=add(label,'input');
+  check.type='checkbox';check.checked=selected.includes(key);choices.set(key,check);
+  add(label,'span',' '+names.join('、'));
+  if(!nodes.some(n=>n.Route===key))label.className='caution'
+ }
+ const foot=add(box,'div');foot.className='line';
+ const label=add(foot,'label'),protect=add(label,'input');
+ protect.type='checkbox';protect.checked=!!item?.Protect;
+ add(label,'span',' 达到额度后保护新连接');
+ const remove=add(foot,'button','移除套餐');remove.type='button';
+ remove.onclick=()=>{
+  if(item&&!confirm('移除该套餐？保存后将停止该套餐的预警和保护。'))return;
+  budgets.delete(box);box.remove();budgetCount();$('edit').oninput()
+ };
+ budgets.set(box,{fields,choices,protect});budgetCount();
+ if(!item){$('edit').oninput();name.focus()}
+}
+function readBudgets(c,msg){
+ c.Budgets=[];
+ const names=new Set(),routes=new Set();
+ for(const {fields,choices,protect} of budgets.values()){
+  const item={Routes:[],Protect:protect.checked};
+  function invalid(field,text){
+   $('budgetPanel').open=true;field.focus();msg.textContent=text;
+   field.setCustomValidity(text);field.reportValidity();field.setCustomValidity('');return false
+  }
+  for(const [key,field] of Object.entries(fields)){
+   if(!field.checkValidity())return invalid(field,'请检查'+field.parentNode.textContent+'，'+field.validationMessage);
+   item[key]=key==='Name'?field.value:+field.value
+  }
+  const name=item.Name;
+  if(name!==name.trim()||[...name].length>32||/[\x00-\x1f\x7f-\x9f]/.test(name)||names.has(name))
+   return invalid(fields.Name,'套餐名须唯一，最多 32 个字符，首尾不能有空格');
+  names.add(name);
+  for(const [id,check] of choices)if(check.checked){
+   if(routes.has(id))return invalid(check,'同一节点只能计入一个套餐');
+   item.Routes.push(id);routes.add(id)
+  }
+  if(!item.Routes.length)return invalid(choices.values().next().value,'每个套餐至少选择一个节点');
+  c.Budgets.push(item)
+ }
+ return true
+}
+const dateTime=t=>t>0?new Date(t*1000).toLocaleString('zh-CN',{hour12:false}):'时间未知';
+const reasons=new Map(Object.entries({network:'网络',region:'地区限制',service:'服务响应',proxy:'代理',dns:'域名解析',health:'健康状态变化',policy:'规则变化',backup:'切换备用',restore:'恢复',expired:'会话过期',unknown:'原因未知'}));
+const rate=(ok,total)=>total?((ok||0)*100/total).toFixed(1)+'%（'+(ok||0)+'/'+total+'）':'—';
+const meanTLS=s=>s.TLSCount?Math.round((s.TLSms||0)/s.TLSCount)+' ms':'—';
+const failures=s=>Object.entries(s.Reasons||{}).filter(([,n])=>n).map(([key,n])=>(reasons.get(key)||'其他')+' '+n).join('、')||'—';
+let telemetry;
+function monitor(t){
+ telemetry=t;
+ $('monitor').hidden=!t;
+ if(!t)return;
+ const name=$('window').value,w=t.Windows?.[name]||{};
+ const status=$('healthSummary');
+ status.textContent=(t.Since?'开始统计 '+dateTime(t.Since):'正在收集样本')+(t.Saved?' · 上次写入 '+dateTime(t.Saved):'');
+ if(t.Error)add(status,'span',' · 监控数据读写异常').className='caution';
+ if(t.Dropped)add(status,'span',' · 丢失 '+t.Dropped+' 条采样').className='caution';
+ const insights=$('insights'),notes=list(t.Insights);
+ insights.hidden=!notes.length;
+ insights.textContent=notes.length?'本小时与上一小时 · '+notes.join('。'):'';
+ const root=$('stats');
+ const title={Services:'服务',Nodes:'节点',Interfaces:'接口'};
+ function table(parent,head,rows){
+  if(!rows.length){parent.textContent='暂无样本';return}
+  const el=add(parent,'table'),tr=add(el,'tr');
+  for(const label of head)add(tr,'th',label).scope='col';
+  for(const values of rows){
+   const r=add(el,'tr');
+   for(const v of values)add(r,'td',String(v))
+  }
+ }
+ const group=$('group').value,service=group==='Services';
+ root.textContent='';
+ const rows=Object.entries(w[group]||{});
+ if(group==='Interfaces'){
+  table(root,['接口','接收丢包','发送丢包','接收错误','发送错误'],rows.map(([id,v])=>[id,v.RxDrops||0,v.TxDrops||0,v.RxErrors||0,v.TxErrors||0]))
+ }else{
+  table(root,[title[group],...(service?['可分配比例']:[]),'探测通过率','超时','平均 TLS 握手','建连成功率','失败原因'],
+   rows.map(([id,s])=>[id,...(service?[rate(s.Available,s.Samples)]:[]),rate(s.Passed,s.Probes),s.Timeouts||0,meanTLS(s),rate(s.Connected,s.Dials),failures(s)]))
+ }
+ const trend=$('trend');trend.textContent='';
+ table(trend,['时段起点','探测通过率','超时','平均 TLS 握手','建连成功率'],list(t.Trend).slice().reverse().map(s=>[
+  dateTime(s.At),rate(s.Passed,s.Probes),s.Timeouts||0,meanTLS(s),rate(s.Connected,s.Dials)]));
+ const feed=$('changes');feed.textContent='';
+ for(const change of list(t.Changes)){
+  const item=add(feed,'li');
+  add(item,'small',dateTime(change.At)+' · ');
+  add(item,'strong',change.Service);
+  add(item,'span',' · '+(change.From||'无可用节点')+' → '+(change.To||'无可用节点')+' · '+(reasons.get(change.Reason)||'原因未知'))
+ }
+ if(!feed.children.length)add(feed,'li','暂无切换记录')
+}
+$('group').onchange=$('window').onchange=()=>monitor(telemetry);
+function showUsage(d){
+ const section=$('usage');section.textContent='';
+ const usage=list(d.Usage);
+ if(d.MeterError)add(section,'div','计量文件异常，受保护套餐已暂停新连接').className='caution';
+ if(!usage.length&&!list(d.Config?.Budgets).length)return;
+ add(section,'strong','本期流量 · 插件估算');
+ if(!usage.length)add(section,'div','等待用量数据');
+ for(const u of usage){
+  const plan=list(d.Config?.Budgets).find(b=>b.Name===u.Name);
+  const row=add(section,'div');row.className='line'+(u.Blocked||u.Warning?' caution':'');
+  add(row,'strong',u.Name);
+  const bar=add(row,'progress');bar.max=100;bar.value=Math.min(100,u.Percent);
+  bar.setAttribute('aria-label',u.Name+' 额度使用比例');
+  add(row,'span',Number(u.MiB).toLocaleString('zh-CN',{maximumFractionDigits:2})+(plan?' / '+plan.LimitMiB:'')+' MiB · '+Number(u.Percent).toFixed(1)+'%');
+  add(row,'span',u.Blocked?'已暂停分配新连接':u.Warning?'已达预警线':plan?.Protect?'已开启保护':'仅预警');
+  if(u.Reset)add(row,'small','下次重置 '+new Date(u.Reset*1000).toISOString().slice(0,10)+' UTC')
+ }
+}
 function init(saved,nodes){
  config=JSON.parse(saved);original=saved;
+ for(const item of list(config.Budgets))newBudget(nodes,item);
+ $('addBudget').onclick=()=>newBudget(nodes);
+ budgetCount();
  $('min').value=config.Minutes;$('sec').value=config.Interval??180;
  $('link').value=config.LinkSeconds||60;
  $('direct').value=Object.entries(config.DirectLinks||{}).map(([host,aux])=>[host,...list(aux)].join(' ')).join('\n');
@@ -259,9 +454,63 @@ function init(saved,nodes){
  select(panels.has('X')?'X':panels.keys().next().value);
  $('edit').oninput=()=>{$('msg').textContent=stale?'配置变化，请刷新后再编辑':'尚未保存'};
 }
-function lock(){ $('save').disabled=busy||stale||!config;
- $('new').disabled=$('save').disabled;
- for(const el of $('edit').querySelectorAll('input,textarea,#svrules button'))el.disabled=busy||!config
+let pending=false,versionTicket=0;
+function verification(data){
+ pending=!!data.pending;
+ const el=$('verification');
+ el.hidden=!pending&&!data.rollback;
+ el.textContent=pending?'正在核验配置，核验结束前不能保存或恢复。':data.rollback||''
+}
+function compareChange(c){
+ const value=v=>typeof v==='boolean'?(v?'开启':'关闭'):String(v);
+ return c.field+' · '+value(c.before)+' → '+value(c.after)+(c.changed?'（变动 '+c.changed+' 项）':'')
+}
+async function restore(v){
+ if(busy||stale||pending||!config)return;
+ if(!confirm('恢复至 '+dateTime(v.at)+'？\n'+list(v.changes).map(compareChange).join('\n')+'\n当前配置将被替换，未保存的修改将丢失。'))return;
+ busy=true;version++;versionTicket++;lock();
+ const msg=$('versionMsg');msg.textContent='正在恢复…';
+ try{
+  const body=new URLSearchParams({token:'<%=token%>',op:'restore',schema:'6',id:v.id,base:original,layout});
+  const r=await fetch(base+'submit',{method:'POST',body});
+  const text=(await r.text()).slice(0,160);
+  if(r.ok&&text.startsWith('已恢复')){location.reload();return}
+  msg.textContent=text||'恢复失败，请刷新核对'
+ }catch(e){msg.textContent='恢复结果未知，请刷新核对'}
+ finally{busy=false;lock()}
+}
+async function versions(){
+ if(busy)return;
+ const ticket=++versionTicket,root=$('versionList'),msg=$('versionMsg');
+ root.textContent='';msg.textContent='正在读取版本…';
+ try{
+  const body=new URLSearchParams({token:'<%=token%>',op:'versions'});
+  const r=await fetch(base+'submit',{method:'POST',body}),data=await r.json();
+  if(ticket!==versionTicket)return;
+  if(!r.ok||data.error)throw Error();
+  verification(data);
+  const items=list(data.versions);
+  msg.textContent=items.length?'当前配置 → 恢复后的配置（时间按浏览器时区显示）':'暂无历史版本';
+  for(const v of items){
+   const row=add(root,'article'),body=add(row,'div');
+   add(body,'strong',dateTime(v.at));
+   const changes=list(v.changes);
+   if(!changes.length){add(body,'span',' · 与当前配置相同');continue}
+   const ul=add(body,'ul');
+   for(const c of changes)add(ul,'li',compareChange(c));
+   const button=add(row,'button','恢复此版本');button.type='button';button.className='cbi-button';
+   button.onclick=()=>restore(v)
+  }
+ }catch(e){if(ticket===versionTicket)msg.textContent='版本列表读取失败，请重试'}
+ finally{lock()}
+}
+$('versions').ontoggle=()=>{if($('versions').open)versions()};
+$('reloadVersions').onclick=versions;
+function lock(){ $('save').disabled=busy||stale||pending||!config;
+ $('reloadVersions').disabled=busy;
+ for(const el of $('versionList').querySelectorAll('button'))el.disabled=$('save').disabled;
+ $('new').disabled=$('save').disabled;budgetCount();
+ for(const el of $('edit').querySelectorAll('input,textarea,#svrules button,#svbudgets button'))el.disabled=busy||!config
 }
 const haText={live:'实时',stale:'已过期，仅供参考',unavailable:'无法读取',mismatch:'与节点表不匹配'};
 const snapshotText={ready:'快照已写入',pending:'快照待写入',error:'快照写入失败'};
@@ -304,11 +553,15 @@ async function refresh(expected){
  if(busy&&!expected)return;
  const ticket=++version;
  try{
- const {mode,data:d,saved}=await (await fetch(base+'state',{cache:'no-store'})).json();
+ const state=await (await fetch(base+'state',{cache:'no-store'})).json();
  if(ticket!==version)return;
+ const {mode,data:d,saved}=state;
+ verification(state);
  const expired=!d?.Last||Date.now()/1000-d.Last>18;
- const active=!expired&&mode.trim()==='active';
- $('info').textContent=(expired?'状态过期':active?'全局域网运行中':'原路由运行中')+' · 保持中的会话 '+(d?.Pins||0)+' · 转发失败\u00a0'+(d?.Blocked||0)+(d?.Error?' · '+d.Error:'');
+ const partial={'ipv4-only':'仅 IPv4 接管，IPv6 转发异常','ipv6-only':'仅 IPv6 接管，IPv4 转发异常'}[mode.trim()];
+ const active=mode.trim()==='uncertain'?null:!expired&&(mode.trim()==='active'||!!partial);
+ $('info').textContent=(expired?'状态过期':mode.trim()==='uncertain'?'转发更新失败，正在复核':partial?partial:active?'全局域网运行中':'原路由运行中')+' · 保持中的会话 '+(d?.Pins||0)+' · 转发失败\u00a0'+(d?.Blocked||0)+(d?.Error?' · '+d.Error:'');
+ $('info').classList.toggle('caution',!!partial||expired||mode.trim()==='uncertain');
  if(Number.isInteger(d?.LinkHits))add($('info'),'span',' · 关联命中 '+d.LinkHits+' · 关联冲突 '+(d.LinkConflicts||0));
  if(Number.isInteger(d?.Restored))add($('info'),'span',' · 本次启动恢复 '+d.Restored+' 条绑定');
  if(d?.Snapshot)add($('info'),'span',' · '+(snapshotText[d.Snapshot]||'快照状态未知')).className=d.Snapshot==='error'?'caution':'';
@@ -319,6 +572,7 @@ async function refresh(expected){
 
  if(expired||!d.Nodes?.length||!d.Config?.Domains||!d.Nodes.every(n=>n.Route))throw Error();
  const signature=d.Nodes.map(n=>n.Name+'='+n.Route+'='+n.Weight).join(',');
+ showUsage(d);monitor(d.Telemetry);
  if(!config){init(saved,d.Nodes);layout=signature}
  stale=layout!==signature||saved!==(expected||original);
  if(stale){$('msg').textContent='规则或节点已变化，请复制未保存的修改后刷新页面';return}
@@ -336,7 +590,8 @@ async function refresh(expected){
  const row=add(table,'tr');add(row,'th','服务');
  for(const n of d.Nodes){
   const th=add(row,'th',(n.Backup?'备用 ':'')+n.Name+' · 权重 '+n.Weight);
-  add(th,'div',haLabel(d,n))
+  add(th,'div',haLabel(d,n));
+  if(Number.isFinite(d.RouteMiB?.[n.Name]))add(th,'small','插件本月中继 '+d.RouteMiB[n.Name].toFixed(1)+' MiB')
  }
  for(const s of [...panels.keys(),'DNS','HTTPS']){
   const r=add(table,'tr'),td=add(r,'td',s),panel=panels.get(s);
@@ -433,7 +688,7 @@ function readLinks(c,msg){
 }
 async function send(op){
  const save=op==='save',msg=$(save?'msg':'probe'),b=new URLSearchParams({token:'<%=token%>',op});
- if(save&&(stale||busy||!$('min').reportValidity()||!$('sec').reportValidity()||!$('link').reportValidity()))return;
+ if(save&&(stale||busy||pending||!$('min').reportValidity()||!$('sec').reportValidity()||!$('link').reportValidity()))return;
  let submitted=false;
  try{
   if(save){
@@ -461,9 +716,11 @@ async function send(op){
     if((!chosen.length&&!backup.length)||!domains.length){select(s,true);msg.textContent=s+' 至少需要一个节点和一个域名';return}
     c.Domains[s]=domains;c.SelectedRoutes[s]=chosen;
    }
-   if(!readLinks(c,msg))return;
-   busy=true;version++;lock();
+   if(!readLinks(c,msg)||!readBudgets(c,msg))return;
+   busy=true;version++;versionTicket++;lock();
    const warnings=[];
+   if(c.Budgets.some(b=>b.Protect&&!list(config.Budgets).some(old=>old.Name===b.Name&&old.Protect&&old.LimitMiB===b.LimitMiB&&old.UsedMiB===b.UsedMiB&&old.Day===b.Day&&same(old.Routes,b.Routes))))
+    warnings.push('流量保护设置已变化。达到额度的套餐将暂停分配插件新连接，不会自动转备用。');
    if(c.ProtectDefault!==!!config.ProtectDefault)warnings.push((c.ProtectDefault?'将开启':'将关闭')+'「禁止普通代理使用备用节点」。'+impact(c.ProtectDefault)+'服务已选的备用节点不受影响。');
    if(missing.length)warnings.push('以下规则原先勾选的节点当前缺失。继续保存将移除这些选择，节点恢复后也不会自动勾选。\n'+
     missing.map(x=>x.s+' · 缺失主节点 '+x.mainLost+' 个，备用节点 '+x.backupLost+' 个').join('\n'));
@@ -487,12 +744,15 @@ async function send(op){
     if(focus)select(focus,true);
     msg.textContent='已取消，规则尚未保存';return
    }
-   b.set('schema','5');b.set('config',JSON.stringify(c));b.set('base',original);b.set('layout',layout)
+   b.set('schema','6');b.set('config',JSON.stringify(c));b.set('base',original);b.set('layout',layout)
   }
   msg.textContent='正在提交…';submitted=true;
   const r=await fetch(base+'submit',{method:'POST',body:b});
   msg.textContent=(await r.text()).slice(0,100)||'操作失败';
-  if(save&&r.ok&&msg.textContent.startsWith('已保存'))await refresh(b.get('config'))
+  if(save&&r.ok&&msg.textContent.startsWith('已保存')){
+   $('versionList').textContent='';$('versionMsg').textContent='';$('versions').open=false;
+   await refresh(b.get('config'))
+  }
  }catch(e){msg.textContent=submitted?'提交结果未知，请刷新核对':'检查失败，未保存，请重试'}
  finally{if(save){busy=false;lock()}}
 }

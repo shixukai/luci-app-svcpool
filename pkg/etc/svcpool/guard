@@ -1,36 +1,106 @@
 #!/bin/sh
 set -eu
+umask 077
 cd /tmp/svcpool
+
+mode(){
+ [ "$(cat mode 2>/dev/null || :)" != "$1" ] || return 0
+ echo "$1" >mode.next && mv -f mode.next mode
+ logger -t svcpool "forwarding=$1" 2>/dev/null || :
+}
 clean(){
  for p in 'passwall PSW_NAT' 'pw_login6 pre'; do
- nft -a list chain inet $p 2>/dev/null | awk '/comment "svcpool"/{print $NF}' | while read h;do nft delete rule inet $p handle "$h" || true;done
+  nft -a list chain inet $p 2>/dev/null | awk '/comment "svcpool" # handle [0-9]+$/ {print $NF}' |
+  while read -r h;do nft delete rule inet $p handle "$h" || :;done
  done
 }
-apply(){
+protect(){
+ # This private table is owned by svcpool. Replace incomplete protection atomically.
+ old=$(nft list table inet svc_guard 2>/dev/null || :)
+ if printf '%s\n' "$old" | awk '
+ /type filter hook input priority (filter - 9|-9); policy accept;/ {hook=1}
+ /tcp dport 17645 ct status dnat iifname "br-lan" accept$/ {allow=NR}
+ /tcp dport 17645 drop$/ {deny=NR}
+ END{exit !(hook && allow && deny>allow)}';then return 0;fi
  {
- if ! nft list table inet svc_guard >/dev/null 2>&1;then echo 'table inet svc_guard { chain input { type filter hook input priority -9; policy accept; tcp dport 17645 ct status dnat iifname "br-lan" accept; tcp dport 17645 drop; }; }';fi
- if ! nft list chain inet passwall PSW_NAT|grep -q 'comment "svcpool"';then
- for set in psw_black psw_black_static psw_gfw;do
- h=$(nft -a list chain inet passwall PSW_NAT|awk -v key="@$set " 'index($0,key)&&/redirect to :1041 /{print $NF;exit}')
- [ -n "$h" ] || return 1
- echo "insert rule inet passwall PSW_NAT position $h iifname \"br-lan\" tcp dport 443 ip daddr @$set counter redirect to :17645 comment \"svcpool\""
- done;fi
- if ! nft list chain inet pw_login6 pre|grep -q 'comment "svcpool"';then
- nft list chain inet pw_login6 pre|grep -q 'redirect to :16461' || return 1
- echo 'insert rule inet pw_login6 pre iifname "br-lan" ip6 daddr @targets tcp dport 443 counter redirect to :17645 comment "svcpool"'
+  if [ -n "$old" ];then echo 'delete table inet svc_guard';fi
+  echo 'table inet svc_guard { chain input { type filter hook input priority -9; policy accept; tcp dport 17645 ct status dnat iifname "br-lan" accept; tcp dport 17645 drop; }; }'
+ } | nft -f -
+}
+
+# Reconcile only our own redirects, independently for each address family.
+# A healthy chain generates no commands. Preserve its handles and counters.
+family(){
+ chain=$1
+ rules=$(nft -a list chain inet $chain 2>/dev/null) || return 1
+ rc=0
+ printf '%s\n' "$rules" | awk -v chain="$chain" -v names="$2" -v port="$3" '
+ BEGIN {n=split(names,keys," "); v6=(port==16461)}
+ /# handle [0-9]+$/ {
+  owned=($0 ~ /comment "svcpool" # handle [0-9]+$/)
+  if(owned) remove[++count]=$NF
+  for(i=1;i<=n;i++){
+   addr=(v6?"ip6":"ip") " daddr @" keys[i] " "
+   if(!index($0,addr)) continue
+   matchRule="iifname \"br-lan\" " (v6?addr "tcp dport 443 ":"tcp dport 443 " addr)
+   if(owned){
+    line=$0
+    sub(/^[ \t]+/,"",line)
+    sub(/counter packets [0-9]+ bytes [0-9]+ /,"",line)
+    if(line==matchRule "redirect to :17645 comment \"svcpool\" # handle " $NF) good[i]=NR
+   } else if(!anchor[i] && index($0,"redirect to :" port " ") && ($0 ~ /tcp dport 443 / || $0 ~ /tcp dport [{] ([0-9]+, )*443(, [0-9]+)* [}] /)){
+    anchor[i]=$NF
+    if(good[i]!=NR-1) repair=1
+    spec[i]=matchRule
+   }
+  }
+ }
+ END {
+  for(i=1;i<=n;i++) if(!anchor[i]) missing=1
+  if(!missing && !repair && count==n) exit 0
+  for(i=1;i<=count;i++) print "delete rule inet " chain " handle " remove[i]
+  if(missing) exit 2
+  for(i=1;i<=n;i++) print "insert rule inet " chain " position " anchor[i] " " spec[i] "counter redirect to :17645 comment \"svcpool\""
+ }' >batch || rc=$?
+ case $rc in 0|2) ;; *) return 1;; esac
+ if [ -s batch ];then
+  nft -f batch || return 3
+  logger -t svcpool "reconciled=$chain" 2>/dev/null || :
  fi
- } >batch
- if [ -s batch ];then nft -f batch || return 1;fi
+ return "$rc"
+}
+apply(){
+ if ! protect;then clean;mode bypass;return 1;fi
+ a=0;b=0
+ family 'passwall PSW_NAT' 'psw_black psw_black_static psw_gfw' 1041 && a=1 || { [ "$?" != 3 ] || a=2; }
+ if [ "${1:-}" = ipv4 ];then
+  family 'pw_login6 pre' 'targets' 0 || { [ "$?" != 3 ] || b=2; }
+ else
+  family 'pw_login6 pre' 'targets' 16461 && b=1 || { [ "$?" != 3 ] || b=2; }
+ fi
+ case "$a$b" in
+  11) mode active;return 0;;
+  10) mode ipv4-only;;
+  01) mode ipv6-only;;
+  00) mode bypass;;
+  *) mode uncertain;;
+ esac
+ return 1
 }
 case "$1" in
- clean) clean; nft delete table inet svc_guard 2>/dev/null || true;;
- apply) apply;;
+ clean) clean; nft delete table inet svc_guard 2>/dev/null || true;mode bypass;;
+ apply) apply "${2:-both}";;
  watch)
- trap 'clean;exit 0' TERM INT
+ trap 'clean;mode bypass;exit 0' TERM INT
  while :;do
- if [ -f ready ] && [ $(($(date +%s)-$(cat ready || echo 0))) -lt 15 ] && pidof pool >/dev/null && [ -f /etc/svcpool/live ];then
- if apply;then echo active >mode;else clean;echo bypass >mode;fi
- else clean;echo bypass >mode;fi
- sleep 4
+  ts=$(cat ready 2>/dev/null || :)
+  scope=both
+  case "$ts" in *" ipv4") scope=ipv4;ts=${ts% ipv4};; esac
+  case "$ts" in ''|*[!0-9]*) ts=0;; esac
+  age=$(($(date +%s)-ts))
+  if [ "$age" -ge 0 ] && [ "$age" -lt 15 ] && pidof pool >/dev/null && [ -f /etc/svcpool/live ];then
+   apply "$scope" || :
+  else clean;mode bypass;fi
+  sleep 4
  done;;
 esac

@@ -22,7 +22,7 @@ table inet passwall {
  set psw_gfw { type ipv4_addr; }
  chain PSW_NAT {
  type nat hook prerouting priority dstnat; policy accept;
- tcp dport 443 ip daddr @psw_black redirect to :1041
+ tcp dport { 80, 443, 993 } ip daddr @psw_black redirect to :1041
  tcp dport 443 ip daddr @psw_black_static redirect to :1041
  tcp dport 443 ip daddr @psw_gfw redirect to :1041
  }
@@ -36,8 +36,45 @@ NFT
 sh "$2/guard" apply
 sh "$2/guard" apply
 test "$(nft list ruleset | grep -c 'comment "svcpool"')" = 4
+# A partial reload must neither go unnoticed nor remove the other family.
+drop_one(){
+ h=$(nft -a list chain inet passwall PSW_NAT | awk '/@psw_gfw .*comment "svcpool"/ {print $NF;exit}')
+ nft delete rule inet passwall PSW_NAT handle "$h"
+}
+drop_one
+sh "$2/guard" apply
+test "$(nft list ruleset | grep -c 'comment "svcpool"')" = 4
+before=$(nft -a list chain inet passwall PSW_NAT)
+sh "$2/guard" apply
+test "$before" = "$(nft -a list chain inet passwall PSW_NAT)"
+sh "$2/guard" apply ipv4 && exit 1
+test "$(cat "$2/mode")" = ipv4-only
+test "$(nft list chain inet pw_login6 pre | grep -c 'comment "svcpool"')" = 0
+sh "$2/guard" apply
+nft flush chain inet pw_login6 pre
+nft 'add rule inet pw_login6 pre iifname "br-lan" ip6 daddr @targets tcp dport 80 redirect to :16461'
+sh "$2/guard" apply && exit 1
+test "$(nft list chain inet pw_login6 pre | grep -c 'comment "svcpool"')" = 0
+nft flush chain inet pw_login6 pre
+sh "$2/guard" apply && exit 1
+test "$(cat "$2/mode")" = ipv4-only
+test "$before" = "$(nft -a list chain inet passwall PSW_NAT)"
+nft 'add rule inet pw_login6 pre iifname "br-lan" ip6 daddr @targets tcp dport 443 redirect to :16461'
+nft 'add rule inet pw_login6 pre iifname "br-lan" ip6 daddr @targets tcp dport 443 counter redirect to :17645 comment "svcpool"'
+nft flush chain inet svc_guard input
+sh "$2/guard" apply
+test "$(cat "$2/mode")" = active
+test "$(nft list chain inet svc_guard input | grep -c '17645 drop')" = 1
+nft list chain inet pw_login6 pre | awk '/:17645/{n++} /:16461/{if(n!=1) exit 1} END{if(n!=1) exit 1}'
+nft 'insert rule inet passwall PSW_NAT tcp dport 443 redirect to :17645 comment "svcpool"'
+sh "$2/guard" apply
+test "$(nft list ruleset | grep -c 'comment "svcpool"')" = 4
 nft insert rule inet svc_guard input iifname lo accept
 runuser -u "$1" -- env NS=yes "$2/check" -test.v -test.timeout 30s -test.run 'Test(Original|Relay|XRelay)$'
+nft flush chain inet passwall PSW_NAT
+sh "$2/guard" apply && exit 1
+test "$(cat "$2/mode")" = ipv6-only
+test "$(nft list chain inet pw_login6 pre | grep -c 'comment "svcpool"')" = 1
 sh "$2/guard" clean
 nft delete table inet passwall
 nft delete table inet pw_login6

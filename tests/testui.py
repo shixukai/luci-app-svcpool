@@ -91,18 +91,24 @@ s = {
 h="""<!doctype html><html lang="zh"><meta charset="utf-8"><style>body{font:15px system-ui;margin:32px} td,th{padding:10px;text-align:left} td{border-bottom:1px solid #ddd} table{width:100%} summary{padding:8px} details{padding:4px} label{margin-right:16px} button{padding:8px} </style>
 <script>
 const seed="""+json.dumps(s)+""";seed.Last=Date.now()/1000;
+let verPending=false,restoreValid=false;
 let saved,checks=0,reads=0,okLayout=false;let accepted=false,confirms=0,saves=0;
 let warning='',mode='active',previewError='',previews=[];
 window.confirm=m=>{warning=m;if(m.includes('确认保存')){confirms++;return accepted}return true};
 window.setInterval=fn=>window.poll=fn;
 window.fetch=async (url,opts)=>{
  if(url.endsWith('state')){
-   reads++;const state=JSON.parse(JSON.stringify({data:seed,mode,saved:JSON.stringify(seed.Config)}));
+   reads++;const state=JSON.parse(JSON.stringify({pending:verPending,rollback:'',data:seed,mode,saved:JSON.stringify(seed.Config)}));
    for(const key of ['SelectedRoutes','BackupRoutes'])
     for(const [k,v] of Object.entries(state.data.Config[key]))if(!v.length)state.data.Config[key][k]={};
    return {json:async()=>state}
  }
  if(!url.endsWith('submit')||opts.method!=='POST'||!opts.body.has('token'))throw Error('request');
+ if(opts.body.get('op')==='versions')return {ok:true,json:async()=>({pending:verPending,versions:[{id:'1000000000000000000',at:1800000000,changes:[{field:'流量套餐',before:0,after:1,changed:1},{field:'保护',before:false,after:true,changed:0}]}]})};
+ if(opts.body.get('op')==='restore'){
+  restoreValid=opts.body.get('schema')==='6'&&opts.body.get('id')==='1000000000000000000'&&opts.body.get('base')===JSON.stringify(seed.Config)&&opts.body.get('layout')===seed.Nodes.map(n=>n.Name+'='+n.Route+'='+n.Weight).join(',');
+  return {ok:false,text:async()=>'节点变化，请刷新'}
+ }
  if(opts.body.get('op')==='preview'){
   const domains=JSON.parse(opts.body.get('domains'));previews.push(domains);
   if(previewError)return {ok:false,json:async()=>({error:previewError})};
@@ -113,7 +119,7 @@ window.fetch=async (url,opts)=>{
  }
  if(opts.body.get('op')==='check')checks++;
  else {
-  saves++;okLayout=opts.body.get("schema")==="5"&&opts.body.get('layout')===seed.Nodes.map(n=>n.Name+'='+n.Route+'='+n.Weight).join(',')&&opts.body.get('base')===JSON.stringify(seed.Config);
+  saves++;okLayout=opts.body.get("schema")==="6"&&opts.body.get('layout')===seed.Nodes.map(n=>n.Name+'='+n.Route+'='+n.Weight).join(',')&&opts.body.get('base')===JSON.stringify(seed.Config);
   seed.Config=saved=JSON.parse(opts.body.get('config'));
   seed.Protection=saved.ProtectDefault?'active':'inherit'
  }
@@ -201,7 +207,14 @@ tab('X').click();seed.HealthSource='stale';seed.Protection='pending';await poll(
 assert(s('info').textContent.includes('已过期')&&panel().textContent.includes('UP（过期）')&&s('protection').textContent.includes('等待'),'old');
 seed.HealthSource='mismatch';seed.Protection='error';mode='offline';await poll();
 assert(s('info').textContent.includes('不匹配')&&route().includes('原路由')&&!route().includes('Demo1、Demo3')&&s('protection').textContent.includes('异常'),'mismatch');
+mode='uncertain';await poll();
+assert(s('info').textContent.includes('正在复核')&&route().includes('待确认'),'uncertain');
+for(const [status,expected] of [['ipv4-only','IPv6 转发异常'],['ipv6-only','IPv4 转发异常']]){
+ mode=status;await poll();
+ assert(s('info').textContent.includes(expected)&&s('info').classList.contains('caution')&&route().includes('Demo1、Demo3'),'partialstack');
+}
 seed.HealthSource='live';seed.Protection='inherit';mode='active';await poll();
+assert(!s('info').classList.contains('caution'),'stackrestored');
 assert(!s('matrix').textContent.includes(seed.Nodes[3].Route),'privacy');
 await s('save').onclick();assert(confirms===1&&!saved&&tab('Claude').getAttribute('aria-pressed')==='true','lostprimary');
 assert(warning.includes('仅使用备用')&&warning.includes('Claude · 缺失主节点 1 个，备用节点 0 个'),'combined');
@@ -307,6 +320,43 @@ await poll();assert(text().value.includes('uncovered.test')&&summary().includes(
 tab('X').click();assert(text().value.includes('fixed.test')&&summary().includes('固定出口'),'persistpreview');
 accepted=true;await s('save').onclick();
 assert(saved.Affinity.X==='X会话'&&saved.Domains.X.includes('fixed.test')&&saved.Domains.GitHub.includes('uncovered.test')&&okLayout,'confirmrisk');
+assert(Array.isArray(saved.Budgets)&&saved.Budgets.length===0,'budget-default');
+s('budgetPanel').open=true;s('addBudget').click();
+const plan=s('budgets').firstElementChild;
+const [planName,limit,initial,day,warn]=plan.querySelectorAll('input:not([type=checkbox])');
+const peers=plan.querySelectorAll('input[type=checkbox]');
+assert(peers.length===9&&!peers[8].checked&&plan.textContent.includes('Demo5、Demo6'),'budget-peers');
+planName.value='共享 A';limit.value='100';initial.value='9';day.value='29';warn.value='75';peers[0].click();peers[4].click();
+const preBudget=saves;
+await s('save').onclick();assert(saves===preBudget,'budget-day');
+day.value='28';peers[8].click();await poll();accepted=false;await s('save').onclick();
+assert(saves===preBudget&&warning.includes('流量保护')&&limit.value==='100','budget-cancel');
+accepted=true;await s('save').onclick();
+const planSaved=saved.Budgets[0];
+assert(okLayout&&planSaved.Protect&&planSaved.Day===28&&planSaved.UsedMiB===9&&planSaved.Warn===75&&planSaved.LimitMiB===100&&planSaved.Name==='共享 A'&&planSaved.Routes.join(',')==='fake-main-1,fake-main-5','budget-save');
+s('addBudget').click();
+const extra=s('budgets').lastElementChild;
+extra.querySelector('input').value='共享 B';extra.querySelector('input[type=number]').value='900';extra.querySelector('input[type=checkbox]').click();
+await s('save').onclick();assert(saves===preBudget+1&&s('msg').textContent.includes('只能计入'),'budget-conflict');
+extra.querySelector('button').click();
+seed.Usage=[{Name:'共享 A',MiB:103.4,Percent:103.4,Warning:true,Blocked:true,Reset:1800000000}];
+seed.MeterError=true;seed.RouteMiB={Demo1:17};
+seed.Telemetry={Since:1800000000,Dropped:4,Insights:['网络超时增加'],Windows:{'24h':{Services:{X:{Probes:4,Passed:3,TLSms:150,TLSCount:2,Reasons:{network:1}}}},'7d':{Interfaces:{test0:{RxDrops:21}},Nodes:{Demo1:{Dials:5}}}},Trend:[{At:1800000000,Timeouts:7}],Changes:[{At:1800000001,Service:'X',From:'Demo1',To:'Spare1',Reason:'backup'}]};
+await poll();
+assert(s('usage').textContent.includes('计量文件异常')&&s('usage').textContent.includes('暂停分配')&&s('usage').textContent.includes('103.4%')&&s('matrix').textContent.includes('17.0 MiB'),'budget-usage');
+assert(s('healthSummary').textContent.includes('丢失 4 条采样')&&s('insights').textContent.includes('网络超时增加'),'insights');
+assert(s('stats').textContent.includes('75.0%')&&s('stats').textContent.includes('75 ms')&&s('stats').textContent.includes('网络 1')&&s('changes').textContent.includes('切换备用')&&s('trend').textContent.includes('7'),'monitor');
+s('window').value='7d';s('group').value='Nodes';s('group').onchange();
+assert(s('stats').textContent.includes('0.0%（0/5）'),'monitor-zero');
+s('group').value='Interfaces';await poll();assert(s('stats').textContent.includes('test0')&&s('stats').textContent.includes('21'),'monitor-window');
+plan.querySelector('button').click();await s('save').onclick();assert(!saved.Budgets.length,'budget-delete');
+await s('reloadVersions').onclick();
+assert(s('versionList').textContent.includes('流量套餐 · 0 → 1')&&s('versionList').textContent.includes('关闭 → 开启'),'version-preview');
+const restore=s('versionList').querySelector('button');
+verPending=true;await poll();assert(restore.disabled&&s('save').disabled&&!s('verification').hidden,'pending');
+verPending=false;await poll();assert(!restore.disabled&&!s('save').disabled,'verified');
+await restore.onclick();
+assert(restoreValid&&s('versionMsg').textContent.includes('节点变化')&&!s('save').disabled,'restore-rejected');
 window.scrollTo(0,0);document.body.setAttribute('data-test','ok')
 },120)
 </script></body></html>"""
