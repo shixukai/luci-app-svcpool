@@ -88,7 +88,7 @@ s = {
     },
 }
 
-h="""<!doctype html><html lang="zh"><meta charset="utf-8"><style>body{font:15px system-ui;margin:32px} td,th{padding:10px;text-align:left} td{border-bottom:1px solid #ddd} table{width:100%} summary{padding:8px} details{padding:4px} label{margin-right:16px} button{padding:8px} </style>
+h="""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:15px system-ui;margin:32px} td,th{padding:10px;text-align:left} td{border-bottom:1px solid #ddd} table{width:100%} summary{padding:8px} details{padding:4px} label{margin-right:16px} button{padding:8px} </style>
 <script>
 const seed="""+json.dumps(s)+""";seed.Last=Date.now()/1000;
 let verPending=false,restoreValid=false;
@@ -138,7 +138,31 @@ const spares=()=>panel().querySelectorAll('.reserve input[type=checkbox]');
 const text=()=>panel().querySelector('textarea');
 const affinity=()=>panel().querySelector('input[aria-label$="会话组"]');
 const group=value=>{affinity().value=value;affinity().dispatchEvent(new Event('input',{bubbles:true}))};
+const pages=['overview','rules','monitor','nodes','budget','versions'];
+const nav=page=>s('nav').querySelector('button[data-page="'+page+'"]');
+const shown=el=>!!el?.getClientRects().length;
+function checkPage(page){
+ const active=[...document.querySelectorAll('[data-panel]')].filter(el=>!el.hidden);
+ assert(active.length===1&&active[0].dataset.panel===page&&shown(active[0]),'panel'+page);
+ assert(shown(s('actions'))===['rules','budget'].includes(page),'actions'+page);
+ assert(document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,'overflow'+page)
+}
+function go(page){
+ assert(shown(nav(page))&&!nav(page).disabled,'nav'+page);
+ nav(page).click();checkPage(page)
+}
 assert(!s('save').disabled,'disabled');
+assert(s('nav').querySelectorAll('button[data-page]').length===pages.length&&pages.every(nav),'navigation');
+checkPage('overview');
+const summaryButton=name=>s('summary').querySelector('button[data-service="'+name+'"]');
+assert(Object.keys(seed.Config.Domains).every(name=>shown(summaryButton(name))),'summaryservices');
+summaryButton('Gemini').click();checkPage('rules');
+assert(tab('Gemini').getAttribute('aria-pressed')==='true'&&text().value==='gemini.test','summaryedit');
+text().value+='\ndraft.test';text().dispatchEvent(new Event('input',{bubbles:true}));
+go('nodes');await poll();checkPage('nodes');go('overview');go('rules');
+assert(text().value==='gemini.test\ndraft.test'&&saves===0,'ruledraft');
+text().value='gemini.test';text().dispatchEvent(new Event('input',{bubbles:true}));
+tab('X').click();
 assert(s('info').textContent.includes('保持中的会话 13')&&s('info').textContent.includes('本次启动恢复 7 条绑定')&&s('info').textContent.includes('快照已写入'),'recovery');
 assert(!affinity().value,'independent');
 const inputs=()=>panel().querySelectorAll('.links textarea');
@@ -222,8 +246,9 @@ boxes()[0].click();spares()[0].click();confirms=0;
 await s('save').onclick();assert(!saved&&confirms===1&&!warning.includes('仅使用备用')&&warning.includes('GitHub · 缺失主节点 1 个，备用节点 1 个'),'partial');
 assert(warning.includes('Claude · 缺失主节点 1 个')&&!warning.includes(seed.Nodes[1].Route),'labels');
 accepted=true;confirms=0;
-const row=[...document.querySelectorAll('tr')].find(r=>r.firstChild.textContent.startsWith('Antigravity'));
-row.querySelector('button').click();
+go('nodes');
+const row=[...s('matrix').rows].find(r=>r.firstChild.textContent.startsWith('Antigravity'));
+row.querySelector('button').click();checkPage('rules');
 assert(!boxes()[3].checked,'legacy');
 boxes()[3].click();
 tab('X').click();
@@ -321,13 +346,15 @@ tab('X').click();assert(text().value.includes('fixed.test')&&summary().includes(
 accepted=true;await s('save').onclick();
 assert(saved.Affinity.X==='X会话'&&saved.Domains.X.includes('fixed.test')&&saved.Domains.GitHub.includes('uncovered.test')&&okLayout,'confirmrisk');
 assert(Array.isArray(saved.Budgets)&&saved.Budgets.length===0,'budget-default');
-s('budgetPanel').open=true;s('addBudget').click();
+go('budget');s('budgetPanel').open=true;s('addBudget').click();
 const plan=s('budgets').firstElementChild;
 const [planName,limit,initial,day,warn]=plan.querySelectorAll('input:not([type=checkbox])');
 const peers=plan.querySelectorAll('input[type=checkbox]');
 assert(peers.length===9&&!peers[8].checked&&plan.textContent.includes('Demo5、Demo6'),'budget-peers');
 planName.value='共享 A';limit.value='100';initial.value='9';day.value='29';warn.value='75';peers[0].click();peers[4].click();
 const preBudget=saves;
+go('rules');await poll();go('budget');
+assert(shown(planName)&&planName.value==='共享 A'&&limit.value==='100'&&day.value==='29'&&peers[4].checked&&saves===preBudget,'budgetdraft');
 await s('save').onclick();assert(saves===preBudget,'budget-day');
 day.value='28';peers[8].click();await poll();accepted=false;await s('save').onclick();
 assert(saves===preBudget&&warning.includes('流量保护')&&limit.value==='100','budget-cancel');
@@ -344,20 +371,22 @@ seed.MeterError=true;seed.RouteMiB={Demo1:17};
 seed.Telemetry={Since:1800000000,Dropped:4,Insights:['网络超时增加'],Windows:{'24h':{Services:{X:{Probes:4,Passed:3,TLSms:150,TLSCount:2,Reasons:{network:1}}}},'7d':{Interfaces:{test0:{RxDrops:21}},Nodes:{Demo1:{Dials:5}}}},Trend:[{At:1800000000,Timeouts:7}],Changes:[{At:1800000001,Service:'X',From:'Demo1',To:'Spare1',Reason:'backup'}]};
 await poll();
 assert(s('usage').textContent.includes('计量文件异常')&&s('usage').textContent.includes('暂停分配')&&s('usage').textContent.includes('103.4%')&&s('matrix').textContent.includes('17.0 MiB'),'budget-usage');
+checkPage('budget');go('monitor');
 assert(s('healthSummary').textContent.includes('丢失 4 条采样')&&s('insights').textContent.includes('网络超时增加'),'insights');
 assert(s('stats').textContent.includes('75.0%')&&s('stats').textContent.includes('75 ms')&&s('stats').textContent.includes('网络 1')&&s('changes').textContent.includes('切换备用')&&s('trend').textContent.includes('7'),'monitor');
 s('window').value='7d';s('group').value='Nodes';s('group').onchange();
 assert(s('stats').textContent.includes('0.0%（0/5）'),'monitor-zero');
 s('group').value='Interfaces';await poll();assert(s('stats').textContent.includes('test0')&&s('stats').textContent.includes('21'),'monitor-window');
+checkPage('monitor');go('budget');
 plan.querySelector('button').click();await s('save').onclick();assert(!saved.Budgets.length,'budget-delete');
-await s('reloadVersions').onclick();
+go('versions');await s('reloadVersions').onclick();checkPage('versions');
 assert(s('versionList').textContent.includes('流量套餐 · 0 → 1')&&s('versionList').textContent.includes('关闭 → 开启'),'version-preview');
 const restore=s('versionList').querySelector('button');
 verPending=true;await poll();assert(restore.disabled&&s('save').disabled&&!s('verification').hidden,'pending');
 verPending=false;await poll();assert(!restore.disabled&&!s('save').disabled,'verified');
 await restore.onclick();
 assert(restoreValid&&s('versionMsg').textContent.includes('节点变化')&&!s('save').disabled,'restore-rejected');
-window.scrollTo(0,0);document.body.setAttribute('data-test','ok')
+go('overview');window.scrollTo(0,0);document.body.setAttribute('data-test','ok')
 },120)
 </script></body></html>"""
 print(h)
