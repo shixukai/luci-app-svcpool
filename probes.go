@@ -20,6 +20,7 @@ import (
 const maxSample = 32768
 
 type observation struct {
+	feedChecked     bool
 	ok, region      bool
 	result          string
 	reason          string
@@ -52,7 +53,7 @@ func probeFailure(msg string, err error, timedOut bool) observation {
 	}
 	return r
 }
-func probe(service string, n Node) (out observation) {
+func probe(service string, n Node, full bool) (out observation) {
 	var traceMu sync.Mutex
 	var started time.Time
 	var elapsed time.Duration
@@ -73,9 +74,19 @@ func probe(service string, n Node) (out observation) {
 
 	tr := probeTransport(n)
 	defer tr.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	budget := 15 * time.Second
+	if service == "GitHub" {
+		budget = 25 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	ctx = httptrace.WithClientTrace(ctx, trace)
+	if service == "GitHub" {
+		if full {
+			return githubProbe(ctx, tr)
+		}
+		return releaseManifest(ctx, tr)
+	}
 	for index, host := range urls[service] {
 		var body io.Reader
 		method := "GET"

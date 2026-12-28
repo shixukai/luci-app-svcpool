@@ -98,6 +98,7 @@ func allServices() []string {
 }
 
 type task struct {
+	full       bool
 	service    string
 	node       Node
 	generation int
@@ -126,11 +127,13 @@ func due(now int64, force bool, busy map[string]task) []task {
 				continue
 			}
 			c := state.Checks[k]
+			full := s == "GitHub" && !n.Backup && !state.blockedRoutes[n.Route] && !paused(state.Config, s, n) && feedDue(c, now)
 			if c != nil {
 				if force && c.Phase == "online" && c.Next > now {
 					c.Next = max(c.At+15, now)
 				}
-				if c.Next > now && now >= c.At {
+				feedReady := full && c.Phase == "online" && c.FeedNext > 0
+				if !feedReady && c.Next > now && now >= c.At {
 					continue
 				}
 			}
@@ -138,6 +141,7 @@ func due(now int64, force bool, busy map[string]task) []task {
 				continue
 			}
 			w := task{service: s, node: n, generation: epoch}
+			w.full = full
 			if c != nil {
 				w.revision = c.revision
 			}
@@ -160,7 +164,7 @@ func check() {
 		mu.Unlock()
 		for _, w := range work {
 			go func(w task) {
-				result := probe(w.service, w.node)
+				result := probe(w.service, w.node, w.full)
 				mu.Lock()
 				defer mu.Unlock()
 				delete(busy, w.service+"/"+w.node.Name)
@@ -186,6 +190,23 @@ func finish(w task, r observation, now int64) {
 		return
 	}
 	telemetryProbe(w.service, w.node, r)
+	if w.service == "GitHub" {
+		if c == nil {
+			c = &Cell{Phase: "warmup"}
+			state.Checks[w.service+"/"+w.node.Name] = c
+		}
+		previous := c.FeedDegraded
+		r = githubResult(c, r, now)
+		if previous != c.FeedDegraded {
+			k := w.service + "/" + w.node.Name
+			c.Score = 0
+			if c.FeedDegraded {
+				note(k + " · 订阅降级，优先其他可用主节点")
+			} else {
+				note(k + " · 订阅恢复，重新按权重分配")
+			}
+		}
+	}
 	observe(w.service, w.node.Name, r, now)
 	if w.service == "HTTPS" {
 		syncCustom()

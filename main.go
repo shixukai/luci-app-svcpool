@@ -62,6 +62,10 @@ type Node struct {
 	SharedWith string
 }
 type Cell struct {
+	FeedNext                       int64
+	FeedFail, FeedOK               int
+	FeedDegraded                   bool
+	FeedNote                       string
 	revision                       uint64
 	Up                             bool
 	OK, Fail, Count, Active, Score int
@@ -636,6 +640,9 @@ func loadHealth(prev State, now int64) {
 				v.Next = now
 			} else {
 				v.Next = v.At + intervalFor(&v, state.Config.Interval)
+			}
+			if svc == "GitHub" && v.FeedNext == 0 && v.Up {
+				v.Next = now
 			}
 			state.Checks[k] = &v
 		}

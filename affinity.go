@@ -70,6 +70,17 @@ func candidates(s string, backup bool, skip map[string]bool) []Node {
 			own = append(own, n)
 		}
 	}
+	if s == "GitHub" {
+		var preferred []Node
+		for _, n := range own {
+			if !state.Checks[s+"/"+n.Name].FeedDegraded {
+				preferred = append(preferred, n)
+			}
+		}
+		if len(preferred) > 0 {
+			own = preferred
+		}
+	}
 	group := state.Config.Affinity[s]
 	if group == "" || len(own) < 2 {
 		return own
