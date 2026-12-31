@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+base=/tmp/etc/passwall
+d=$base/acl/default
+case "$1" in
+ china) name=chinadns-ng; conf=$d/chinadns_ng.conf; set -- -C "$conf" ;;
+ front) name=dnsmasq_default; conf=$d/dnsmasq.conf; set -- -k -C "$conf" -x "$d/dnsmasq.pid";;
+ *) exit 1;;
+esac
+bin=$base/bin/$name
+file=$(grep -l -F "'$bin' " "$base"/script_func/*)
+[ -f "$file" ]
+pid=$(head -1 "$file")
+[ "$(sed -n 2p "$file")" = "$(awk '{print $22}' /proc/$pid/stat)" ]
+[ "$(tr '\0' ' ' </proc/$pid/cmdline)" = "$bin $* " ]
+ulimit -n 65535
+kill -TERM "$pid"
+for n in 1 2 3 4 5; do
+ [ -d "/proc/$pid" ] || break
+ lua -e 'require("nixio").nanosleep(0,100000000)'
+done
+[ ! -d "/proc/$pid" ]
+nohup "$bin" "$@" </dev/null >/dev/null 2>&1 8>&- &
+new=$!
+lua -e 'require("nixio").nanosleep(0,200000000)'
+kill -0 "$new"
+[ "$(head -1 "$file")" = "$pid" ]
+{ echo "$new"; awk '{print $22}' /proc/$new/stat; tail -n +3 "$file"; } > "$file.ha"
+mv "$file.ha" "$file"
+echo "$name $pid -> $new"

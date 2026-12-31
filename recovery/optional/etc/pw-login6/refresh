@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+umask 077
+dir=$(dirname "$0")
+work=$(mktemp -d /tmp/pw-login6.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 0' TERM INT
+install_addresses(){
+  [ -s "$1" ] || return 0
+  # Renew expiring elements in one transaction, including concurrent DNS inserts.
+  awk '{print "destroy element inet pw_login6 targets { " $0 " }"; print "add element inet pw_login6 targets { " $0 " }"}' "$1" | nft -f -
+}
+ensure_table(){
+  # Never flush an existing or partially configured table.
+  nft -t list table inet pw_login6 >/dev/null 2>&1 && return 0
+  nft -f "$dir/rules.nft" || return 1
+  install_addresses "$work/good" || return 1
+  logger -t pw-login6 'restored missing IPv6 table'
+}
+while :; do
+  if [ "${1:-}" != resolve ];then
+    if ! ensure_table; then logger -t pw-login6 'table unavailable'; sleep 30; continue; fi
+  fi
+  conf=$(sha256sum "$dir/config.json" 2>/dev/null || :)
+  if ! jsonfilter -i "$dir/config.json" -e '@.route.rules[*].override_address' >"$work/raw" ||
+     ! grep -E '^[a-z0-9.-]+$' "$work/raw" > "$work/next"; then
+    [ "${1:-}" != resolve ] || exit 1
+    logger -t pw-login6 'invalid host list, retaining last addresses'
+    sleep 30
+    continue
+  fi
+  mv "$work/next" "$work/hosts"
+  while read -r host; do
+    printf 'url = "https://dns.google/resolve?name=%s&type=AAAA"\noutput = "%s/%s.json"\n' "$host" "$work" "$host"
+  done < "$work/hosts" > "$work/queries"
+  if ! curl -fs --max-time 10 --parallel --parallel-max 4 --parallel-max-host 2 \
+    --proxy socks5h://127.0.0.1:12461 -K "$work/queries"; then
+    logger -t pw-login6 'DNS refresh incomplete, keeping cached addresses'
+  fi
+  for file in "$work"/*.json; do
+    [ -s "$file" ] || continue
+    jsonfilter -i "$file" -e '@.Answer[@.type=28].data' 2>/dev/null || :
+    rm -f "$file"
+  done | grep -E '^[23][0-9a-fA-F]{3}:[0-9a-fA-F:]+$' | sort -u > "$work/addresses"
+  if [ "${1:-}" = resolve ]; then
+    cat "$work/addresses"
+    exit 0
+  fi
+  remaining=900
+  if [ -s "$work/addresses" ] && install_addresses "$work/addresses"; then
+    cp "$work/addresses" "$work/good"
+  else
+    logger -t pw-login6 'IPv6 update failed, retaining previous entries'
+    remaining=120
+  fi
+  while [ "$remaining" -gt 0 ];do
+    sleep 30
+    remaining=$((remaining-30))
+    if ! nft -t list table inet pw_login6 >/dev/null 2>&1;then break;fi
+    [ "$conf" = "$(sha256sum "$dir/config.json" 2>/dev/null || :)" ] || break
+  done
+done

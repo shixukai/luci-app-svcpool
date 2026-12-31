@@ -1,0 +1,96 @@
+#!/bin/sh
+# Serial supervisor. Only probe the local listeners configured by PassWall.
+enabled() {
+ [ ! -f /tmp/pw-dns-ha.pause ] &&
+ grep -Fqx 'trust-dns tcp://127.0.0.1#15453' /tmp/etc/passwall/acl/default/chinadns_ng.conf 2>/dev/null
+}
+check() {
+ timeout 5 nslookup -type=A "$2" "127.0.0.1:$1" 2>/dev/null |
+ awk '
+ $1=="Name:" {answer=1;next}
+ answer && $1=="Address:" && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {
+  split($2,a,".")
+  for(i=1;i<=4;i++) if(length(a[i])>3 || a[i]+0>255) next
+  if (a[1]+0>0 && a[1]+0!=127 && a[1]+0<224) found=1
+ }
+ END{ exit !found }'
+}
+probe() {
+ check "$1" chatgpt.com || check "$1" openai.com
+}
+proxy_ok() {
+ curl -fsS --max-time 5 --proxy socks5h://127.0.0.1:12461 https://www.google.com/generate_204 -o /dev/null 2>/dev/null
+}
+tcp_status() {
+ for name in chatgpt.com openai.com; do
+  rc=0
+  /etc/svcpool/pool --check-dns-tcp "$name" >/dev/null 2>&1 || rc=$?
+  case "$rc" in 0) echo ok; return;; 3) ;; *) echo unknown;return;; esac
+ done
+ echo failed
+}
+diagnose() {
+ # Cached answers at one layer must not short-circuit lower probes.
+ front=ok; china=ok; resolver=ok
+ probe 11400 || front=failed
+ probe 15353 || china=failed
+ probe 15453 || resolver=failed
+ tcp=$(tcp_status)
+ detail="front=$front china=$china resolver=$resolver tcp15453=$tcp"
+ if [ "$resolver" = failed ] || [ "$tcp" = failed ]; then stage=resolver
+ elif [ "$tcp" != ok ]; then stage=tcp_uncertain
+ elif [ "$china" = failed ]; then stage=china
+ elif [ "$front" = failed ]; then stage=front
+ else stage=ok; fi
+ case "$stage" in front|china|resolver) proxy_ok || stage=upstream ;; esac
+}
+repair() {
+ case "$1" in
+  resolver) ubus call service signal '{"name":"pw-dns-ha","instance":"resolver","signal":15}' ;;
+  china|front) /bin/sh /etc/pw-dns-ha/worker "$1" ;;
+  *) return 1 ;;
+ esac
+}
+clock_s() { cut -d. -f1 /proc/uptime; }
+log_event() { logger -t pw-dns-ha "$*"; }
+prev=init; count=0; last_detail=
+next_front=0; next_china=0; next_resolver=0
+reset_streak() { prev=init; count=0; last_detail=; }
+tick() {
+ diagnose
+ if [ "$stage" != "$prev" ] || [ "$detail" != "$last_detail" ]; then
+  log_event "state=$stage previous=$prev $detail"
+  last_detail=$detail
+ fi
+ if [ "$stage" != "$prev" ]; then count=0; prev=$stage; fi
+ case "$stage" in
+  front) next=$next_front ;;
+  china) next=$next_china ;;
+  resolver) next=$next_resolver ;;
+  *) count=0; return 0 ;;
+ esac
+ count=$((count+1))
+ now=$(clock_s)
+ [ "$count" -ge 3 ] && [ "$now" -ge "$next" ] || return 0
+ # A pause or PassWall change while probes were running cancels the attempt.
+ if ! enabled; then reset_streak; return 0; fi
+ target=$stage
+ count=0
+ case "$target" in
+  front) next_front=$((now+900)) ;;
+  china) next_china=$((now+900)) ;;
+  resolver) next_resolver=$((now+900)) ;;
+ esac
+ log_event "attempt recovery $target cooldown=900 $detail"
+ result=sent
+ repair "$target" || result=failed
+ # procd resolver respawn delay is 5s. Recheck without recursively repairing.
+ sleep 8
+ if ! enabled; then log_event "recheck target=$target result=$result skipped=paused_or_changed"; reset_streak; return 0; fi
+ diagnose
+ log_event "recheck target=$target result=$result state=$stage $detail"
+ reset_streak
+}
+while sleep 30; do
+ if enabled; then tick; else reset_streak; fi
+done

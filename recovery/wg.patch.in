@@ -1,0 +1,40 @@
+--- a/pkg/etc/svcpool/guard
++++ b/pkg/etc/svcpool/guard
+@@ -22,7 +22,8 @@
+  /tcp dport 17645 ct status dnat iifname "br-lan" accept$/ {allow=NR}
++ /tcp dport 17645 ct status dnat iifname "wg" ip saddr @PATTERN@ accept$/ {vpn=NR}
+  /tcp dport 17645 drop$/ {deny=NR}
+- END{exit !(hook && allow && deny>allow)}';then return 0;fi
++ END{exit !(hook && allow && vpn>allow && deny>vpn)}';then return 0;fi
+  {
+   if [ -n "$old" ];then echo 'delete table inet svc_guard';fi
+-  echo 'table inet svc_guard { chain input { type filter hook input priority -9; policy accept; tcp dport 17645 ct status dnat iifname "br-lan" accept; tcp dport 17645 drop; }; }'
++  echo 'table inet svc_guard { chain input { type filter hook input priority -9; policy accept; tcp dport 17645 ct status dnat iifname "br-lan" accept; tcp dport 17645 ct status dnat iifname "wg" ip saddr @ADDRESS@ accept; tcp dport 17645 drop; }; }'
+  } | nft -f -
+@@ -45,2 +46,3 @@
+    matchRule="iifname \"br-lan\" " (v6?addr "tcp dport 443 ":"tcp dport 443 " addr)
++   wgRule="iifname \"wg\" ip saddr @ADDRESS@ tcp dport 443 " addr
+    if(owned){
+@@ -50,2 +52,3 @@
+     if(line==matchRule "redirect to :17645 comment \"svcpool\" # handle " $NF) good[i]=NR
++    if(!v6 && line==wgRule "redirect to :17645 comment \"svcpool\" # handle " $NF) vpn[i]=NR
+    } else if(!anchor[i] && index($0,"redirect to :" port " ") && ($0 ~ /tcp dport 443 / || $0 ~ /tcp dport [{] ([0-9]+, )*443(, [0-9]+)* [}] /)){
+@@ -53,2 +56,4 @@
+     if(good[i]!=NR-1) repair=1
++    if(!v6 && vpn[i]!=NR-2) repair=1
++    wgSpec[i]=wgRule
+     spec[i]=matchRule
+@@ -59,6 +64,11 @@
+   for(i=1;i<=n;i++) if(!anchor[i]) missing=1
+-  if(!missing && !repair && count==n) exit 0
++  if(!missing && !repair && count==n*(v6?1:2)) exit 0
+   for(i=1;i<=count;i++) print "delete rule inet " chain " handle " remove[i]
+   if(missing) exit 2
+-  for(i=1;i<=n;i++) print "insert rule inet " chain " position " anchor[i] " " spec[i] "counter redirect to :17645 comment \"svcpool\""
++  for(i=1;i<=n;i++){
++   prefix="insert rule inet " chain " position " anchor[i] " "
++   suffix="counter redirect to :17645 comment \"svcpool\""
++   if(!v6) print prefix wgSpec[i] suffix
++   print prefix spec[i] suffix
++  }
+  }' >batch || rc=$?
