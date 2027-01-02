@@ -49,6 +49,7 @@ var urls = map[string][]string{
 	"ChatGPT":     {"chatgpt.com/"},
 	"Claude":      {"api.anthropic.com/v1/models"},
 	"X":           {"x.com/robots.txt", "abs.twimg.com/favicons/twitter.3.ico"},
+	"Figma":       {"www.figma.com/favicon.ico", "static.figma.com/app/icon/2/icon-128.png"},
 	"GitHub":      {"github.com/robots.txt"},
 	"DNS":         {"dns.google/resolve?name=example.com&type=A"},
 	"HTTPS":       {"www.gstatic.com/generate_204"},
@@ -62,6 +63,7 @@ type Node struct {
 	SharedWith string
 }
 type Cell struct {
+	FigmaProbe                     bool `json:",omitempty"` // Distinguish dedicated checks from legacy HTTPS copies.
 	FeedNext                       int64
 	FeedFail, FeedOK               int
 	FeedDegraded                   bool
@@ -210,15 +212,13 @@ func applyConfig(conf Config) {
 	}
 	// A re-enabled backup needs fresh probes. Retain the cell pointer so
 	// existing streams can report their final traffic after opt-out.
-	if !reflect.DeepEqual(conf.BackupRoutes, state.Config.BackupRoutes) {
+	if !reflect.DeepEqual(conf.BackupRoutes, state.Config.BackupRoutes) ||
+		!slices.Equal(conf.SelectedRoutes["Figma"], state.Config.SelectedRoutes["Figma"]) {
 		epoch++
 	}
 	for _, n := range state.Nodes {
-		if !n.Backup {
-			continue
-		}
 		for _, svc := range allServices() {
-			if !probeEnabled(conf, svc, n) {
+			if (n.Backup || svc == "Figma") && !probeEnabled(conf, svc, n) {
 				if c := state.Checks[svc+"/"+n.Name]; c != nil {
 					*c = Cell{Count: c.Count, Active: c.Active, Bytes: c.Bytes}
 				}
@@ -616,7 +616,7 @@ func loadHealth(prev State, now int64) {
 			}
 			k := svc + "/" + n.Name
 			c := prev.Checks[k]
-			if c == nil || c.At > now || now-c.At > int64(max(prev.Config.Interval, state.Config.Interval, 300)+90) {
+			if c == nil || (svc == "Figma" && !c.FigmaProbe) || c.At > now || now-c.At > int64(max(prev.Config.Interval, state.Config.Interval, 300)+90) {
 				continue
 			}
 			v := *c

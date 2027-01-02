@@ -111,6 +111,9 @@ func useBackup(service string) bool {
 // Never spend quota on an unselected backup. For custom rules, share one
 // HTTPS check per explicitly selected backup, irrespective of domain count.
 func probeEnabled(c Config, service string, n Node) bool {
+	if service == "Figma" {
+		return len(c.Domains[service]) > 0 && !paused(c, service, n)
+	}
 	if !n.Backup {
 		return true
 	}

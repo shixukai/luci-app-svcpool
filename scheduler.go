@@ -29,6 +29,7 @@ func observe(s, n string, r observation, now int64) {
 		c = &Cell{Phase: "warmup"}
 		state.Checks[k] = c
 	}
+	c.FigmaProbe = s == "Figma"
 	c.revision++
 	prev, wasUp := c.Phase, c.Up
 	c.At, c.Result = now, r.result
@@ -85,7 +86,7 @@ func tunnelFailure(s, n string, c *Cell) {
 }
 
 var wake = make(chan bool, 1)
-var services = []string{"Antigravity", "Gemini", "ChatGPT", "Claude", "GitHub", "DNS", "HTTPS", "X"}
+var services = []string{"Antigravity", "Gemini", "ChatGPT", "Claude", "GitHub", "DNS", "HTTPS", "X", "Figma"}
 
 func allServices() []string {
 	a := append([]string{}, services...)

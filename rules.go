@@ -43,7 +43,7 @@ func validRules(c Config) bool {
 			return false
 		}
 		for k := range urls {
-			if k != "DNS" && k != "HTTPS" && len(c.Domains[k]) == 0 {
+			if k != "DNS" && k != "HTTPS" && k != "Figma" && len(c.Domains[k]) == 0 {
 				return false
 			}
 		}
@@ -56,7 +56,7 @@ func validRules(c Config) bool {
 			return false
 		}
 		names[key] = true
-		if c.SelectedRoutes != nil || urls[s] == nil {
+		if c.SelectedRoutes != nil || urls[s] == nil || s == "Figma" {
 			main, standby := c.SelectedRoutes[s], c.BackupRoutes[s]
 			if main == nil || (c.BackupRoutes != nil && standby == nil) || len(main)+len(standby) == 0 {
 				return false
@@ -107,7 +107,7 @@ func validRules(c Config) bool {
 func syncCustom() {
 	for k := range state.Checks {
 		s, _, _ := strings.Cut(k, "/")
-		if urls[s] == nil && state.Config.Domains[s] == nil {
+		if (urls[s] == nil || s == "Figma") && state.Config.Domains[s] == nil {
 			delete(state.Checks, k)
 		}
 	}

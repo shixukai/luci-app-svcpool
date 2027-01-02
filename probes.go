@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,7 +88,21 @@ func probe(service string, n Node, full bool) (out observation) {
 		}
 		return releaseManifest(ctx, tr)
 	}
+	stage := ""
+	if service == "Figma" {
+		defer func() {
+			if !out.ok {
+				out.result = stage + out.result
+			}
+		}()
+	}
 	for index, host := range urls[service] {
+		if service == "Figma" {
+			stage = "主站 · "
+			if index == 1 {
+				stage = "静态资源 · "
+			}
+		}
 		var body io.Reader
 		method := "GET"
 		if service == "Antigravity" && index == 0 {
@@ -191,6 +206,16 @@ func classify(s string, index, code int, loc string, b []byte) observation {
 		if code == 200 && bytes.Contains(b, []byte(s)) && !bytes.Contains(b, []byte("<title>Just a moment")) {
 			return pass("公开页面可达")
 		}
+	case "Figma":
+		if code == 200 {
+			if index == 0 && validIcon(b) {
+				return pass("主站可达")
+			}
+			if index == 1 && validPNG(b) {
+				return pass("主站与静态资源可达")
+			}
+			return fail("图片内容异常")
+		}
 	case "X":
 		if code == 200 && ((index == 0 && bytes.Contains(b, []byte("User-agent:"))) || (index == 1 && (bytes.HasPrefix(b, []byte{0, 0, 1, 0}) || bytes.HasPrefix(b, []byte{137, 80, 78, 71, 13, 10, 26, 10})))) {
 			return pass("X 与静态资源可达")
@@ -225,4 +250,21 @@ func classify(s string, index, code int, loc string, b []byte) observation {
 		}
 	}
 	return fail(fmt.Sprintf("响应异常 %d", code))
+}
+
+// Check image framing without decoding untrusted pixels on the router.
+func validIcon(b []byte) bool {
+	if validPNG(b) {
+		return true
+	}
+	if len(b) < 22 || !bytes.HasPrefix(b, []byte{0, 0, 1, 0}) {
+		return false
+	}
+	count := int(binary.LittleEndian.Uint16(b[4:]))
+	offset := uint64(binary.LittleEndian.Uint32(b[18:]))
+	size := uint64(binary.LittleEndian.Uint32(b[14:]))
+	return count > 0 && offset >= uint64(6+16*count) && size >= 40 && offset+size <= uint64(len(b))
+}
+func validPNG(b []byte) bool {
+	return len(b) >= 57 && bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")) && bytes.HasSuffix(b, []byte("\x00\x00\x00\x00IEND\xae\x42\x60\x82"))
 }
