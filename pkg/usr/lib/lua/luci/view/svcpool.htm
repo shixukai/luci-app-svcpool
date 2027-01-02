@@ -167,7 +167,9 @@
 <small>每行一个域名。*.x.com 匹配子域名，根域 x.com 需单列。仅适用于 PassWall 已接管并能识别域名的 HTTPS 连接。</small>
 <details class="links" id="svdirectPanel">
 <summary>直连主站与辅助域名（全局）</summary>
-<small>仅对已经直连的 IPv4 主站生效。按地址识别，共用主站 IP 可能误触发。最后一次匹配起 120 秒内，同设备访问相同辅助 IP 优先直连。每行先填一个主站，再用空格分隔辅助域名。最多 8 个主站，每站最多 8 个辅助域名。均填完整小写域名，不能命中服务匹配规则。主站不能兼作辅助域名。</small>
+<small>已直连的主站按 IP 识别。同一 MAC 在 120 秒内访问辅助地址优先直连，可跨 IPv4 和 IPv6。共用 IP 或 MAC 可能误匹配。每行先填一个主站，再用空格分隔辅助域名。最多 8 个主站，每站最多 8 个辅助域名。均填完整小写域名，不能命中服务匹配规则。主站不能兼作辅助域名。</small>
+<div id="svdirectStats"></div>
+<small>数字为规则命中的包数，约 30 秒更新一次。按实际协议统计，重建规则后重新计数。</small>
 <textarea id="svdirect" rows="3" aria-label="直连主站与辅助域名" placeholder="main.example.test static.example.test api.example.test"></textarea>
 </details>
 <div id="svdefault">
@@ -694,6 +696,13 @@ async function refresh(expected){
  if(ticket!==version)return;
  const {mode,data:d,saved}=state;
  verification(state);
+ $('directStats').replaceChildren();
+ for(const family of [4,6]){
+  const hits=state.direct?.['v'+family];
+  add($('directStats'),'div','IPv'+family+' · '+(hits
+    ? '主站 '+hits.site+' · 辅助 TCP '+hits.tcp+' · 辅助 UDP '+hits.udp
+    : '暂无统计'))
+ }
  const expired=!d?.Last||Date.now()/1000-d.Last>18;
  const partial={'ipv4-only':'仅 IPv4 接管，IPv6 转发异常','ipv6-only':'仅 IPv6 接管，IPv4 转发异常'}[mode.trim()];
  const active=mode.trim()==='uncertain'?null:!expired&&(mode.trim()==='active'||!!partial);

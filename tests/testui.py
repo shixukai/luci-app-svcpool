@@ -98,7 +98,7 @@ window.confirm=m=>{warning=m;if(m.includes('确认保存')){confirms++;return ac
 window.setInterval=fn=>window.poll=fn;
 window.fetch=async (url,opts)=>{
  if(url.endsWith('state')){
-   reads++;const state=JSON.parse(JSON.stringify({pending:verPending,rollback:'',data:seed,mode,saved:JSON.stringify(seed.Config)}));
+   reads++;const state=JSON.parse(JSON.stringify({direct:{v4:{site:'11',tcp:'2',udp:'3'},v6:{site:'7',tcp:'5',udp:'0'}},pending:verPending,rollback:'',data:seed,mode,saved:JSON.stringify(seed.Config)}));
    for(const key of ['SelectedRoutes','BackupRoutes'])
     for(const [k,v] of Object.entries(state.data.Config[key]))if(!v.length)state.data.Config[key][k]={};
    return {json:async()=>state}
@@ -166,6 +166,7 @@ tab('X').click();
 assert(s('info').textContent.includes('保持中的会话 13')&&s('info').textContent.includes('本次启动恢复 7 条绑定')&&s('info').textContent.includes('快照已写入'),'recovery');
 assert(!affinity().value,'independent');
 const inputs=()=>panel().querySelectorAll('.links textarea');
+assert(s('directStats').textContent.includes('IPv4 · 主站 11 · 辅助 TCP 2 · 辅助 UDP 3')&&s('directStats').textContent.includes('IPv6 · 主站 7 · 辅助 TCP 5 · 辅助 UDP 0'),'directstats');
 assert(s('info').textContent.includes('关联命中 7 · 关联冲突 3')&&s('link').value==='60'&&s('direct').value==='main.test shared.test','linkinit');
 tab('Gemini').click();assert(affinity().value==='Google A','groupinit');
 assert(inputs()[0].value==='gemini.test'&&inputs()[1].value==='shared.test','linkload');

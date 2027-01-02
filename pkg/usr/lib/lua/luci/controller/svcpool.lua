@@ -15,9 +15,19 @@ local results={
  external="配置已被其他操作修改，未自动覆盖",
  upstream="上游配置暂不可用，保留当前配置，加载状态待验证"
 }
+local function directCounters()
+ local file="/var/run/ceac-route.stats"
+ local changed=fs.stat(file,"mtime")
+ if not changed or os.time()-changed>90 then return nil end
+ local counts={}
+ for family,site,tcp,udp in (fs.readfile(file) or ""):gmatch("hits ([46]) (%d+) (%d+) (%d+)") do
+  counts["v"..family]={site=site,tcp=tcp,udp=udp}
+ end
+ return counts
+end
 function state()
  http.prepare_content("application/json")
- http.write(json.stringify({pending=fs.access(versions.."pending") and true or false,rollback=results[fs.readfile(versions.."result") or ""] or "",saved=fs.readfile("/etc/svcpool/config.json"),mode=fs.readfile(dir.."mode") or "offline",data=json.parse(fs.readfile(dir.."status") or "{}")}))
+ http.write(json.stringify({direct=directCounters(),pending=fs.access(versions.."pending") and true or false,rollback=results[fs.readfile(versions.."result") or ""] or "",saved=fs.readfile("/etc/svcpool/config.json"),mode=fs.readfile(dir.."mode") or "offline",data=json.parse(fs.readfile(dir.."status") or "{}")}))
 end
 function submit()
  local op=http.formvalue("op")
